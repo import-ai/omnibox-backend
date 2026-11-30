@@ -14,7 +14,8 @@ export class ChatHomeOnboardingController {
     @Query('locale') locale: unknown,
   ): Promise<{ query: string | null }> {
     const link = process.env.CHAT_HOME_ONBOARDING_URL?.trim();
-    if (!link || !URL.canParse(link) || new URL(link).protocol !== 'https:') {
+    const url = link ? URL.parse(link) : null;
+    if (url?.protocol !== 'https:') {
       return { query: null };
     }
 
@@ -28,7 +29,7 @@ export class ChatHomeOnboardingController {
     const template = chatHomeOnboardingTemplates[isChinese ? 'zh' : 'en'];
     return {
       query: template.replace(/\{(url|username)\}/g, (_, name: string) =>
-        name === 'url' ? link : username,
+        name === 'url' ? url.href : username,
       ),
     };
   }

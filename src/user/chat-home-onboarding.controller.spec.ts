@@ -33,6 +33,12 @@ describe('ChatHomeOnboardingController', () => {
     expect(query).toContain('please call me A {url} $&');
   });
 
+  it('renders the normalized HTTPS link', async () => {
+    process.env.CHAT_HOME_ONBOARDING_URL = 'https:example.com/a b';
+    const { query } = await controller.getQuery('viewer', 'en');
+    expect(query).toContain('https://example.com/a%20b');
+  });
+
   it.each(['', 'http://example.com', 'not a URL'])(
     'suppresses the query for an unusable link (%s)',
     async (link) => {

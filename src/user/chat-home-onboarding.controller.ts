@@ -23,21 +23,13 @@ export class ChatHomeOnboardingController {
       return { query: null };
     }
 
-    const link = process.env.OBB_CHAT_HOME_ONBOARDING_URL?.trim();
-    const url = link ? URL.parse(link) : null;
-    if (url?.protocol !== 'https:') {
-      return { query: null };
-    }
-
     const username = (await this.users.find(userId))?.username?.trim();
     if (!username) {
       return { query: null };
     }
 
     return {
-      query: template.replace(/\{(url|username)\}/g, (_, name: string) =>
-        name === 'url' ? url.href : username,
-      ),
+      query: template.replaceAll('{username}', () => username),
     };
   }
 }

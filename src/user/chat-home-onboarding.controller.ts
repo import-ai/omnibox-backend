@@ -16,14 +16,14 @@ export class ChatHomeOnboardingController {
       typeof locale === 'string' && /^zh(?:[-_]|$)/i.test(locale);
     const template = (
       isChinese
-        ? process.env.CHAT_HOME_ONBOARDING_TEMPLATE_ZH
-        : process.env.CHAT_HOME_ONBOARDING_TEMPLATE_EN
+        ? process.env.OBB_CHAT_HOME_ONBOARDING_TEMPLATE_ZH
+        : process.env.OBB_CHAT_HOME_ONBOARDING_TEMPLATE_EN
     )?.trim();
     if (!template) {
       return { query: null };
     }
 
-    const link = process.env.CHAT_HOME_ONBOARDING_URL?.trim();
+    const link = process.env.OBB_CHAT_HOME_ONBOARDING_URL?.trim();
     const url = link ? URL.parse(link) : null;
     if (url?.protocol !== 'https:') {
       return { query: null };

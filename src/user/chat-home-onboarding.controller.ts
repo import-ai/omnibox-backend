@@ -1,0 +1,35 @@
+import { Controller, Get, Header, Query } from '@nestjs/common';
+import { UserId } from 'omniboxd/decorators/user-id.decorator';
+import { chatHomeOnboardingTemplates } from 'omniboxd/user/chat-home-onboarding.templates';
+import { UserService } from 'omniboxd/user/user.service';
+
+@Controller('api/v1/chat')
+export class ChatHomeOnboardingController {
+  constructor(private readonly users: UserService) {}
+
+  @Get('onboarding-query')
+  @Header('Cache-Control', 'private, no-store')
+  async getQuery(
+    @UserId() userId: string,
+    @Query('locale') locale: unknown,
+  ): Promise<{ query: string | null }> {
+    const link = process.env.CHAT_HOME_ONBOARDING_URL?.trim();
+    if (!link || !URL.canParse(link) || new URL(link).protocol !== 'https:') {
+      return { query: null };
+    }
+
+    const username = (await this.users.find(userId))?.username?.trim();
+    if (!username) {
+      return { query: null };
+    }
+
+    const isChinese =
+      typeof locale === 'string' && /^zh(?:[-_]|$)/i.test(locale);
+    const template = chatHomeOnboardingTemplates[isChinese ? 'zh' : 'en'];
+    return {
+      query: template.replace(/\{(url|username)\}/g, (_, name: string) =>
+        name === 'url' ? link : username,
+      ),
+    };
+  }
+}

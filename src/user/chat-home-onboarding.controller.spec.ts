@@ -7,20 +7,18 @@ describe('ChatHomeOnboardingController', () => {
   const controller = new ChatHomeOnboardingController({
     find,
   } as unknown as UserService);
-  const originalLink = process.env.CHAT_HOME_ONBOARDING_URL;
-
   beforeEach(() => {
     find.mockReset().mockResolvedValue({ username: ' A {url} $& ' });
-    process.env.CHAT_HOME_ONBOARDING_URL = 'https://example.com/article';
+    jest.replaceProperty(process, 'env', {
+      ...process.env,
+      CHAT_HOME_ONBOARDING_URL: 'https://example.com/article',
+      CHAT_HOME_ONBOARDING_TEMPLATE_ZH: '帮我收藏 {url} {username}。',
+      CHAT_HOME_ONBOARDING_TEMPLATE_EN:
+        'Please save {url}; please call me {username}.',
+    });
   });
 
-  afterEach(() => {
-    if (originalLink === undefined) {
-      delete process.env.CHAT_HOME_ONBOARDING_URL;
-    } else {
-      process.env.CHAT_HOME_ONBOARDING_URL = originalLink;
-    }
-  });
+  afterEach(() => jest.restoreAllMocks());
 
   it('renders the localized text with the current account name and link', async () => {
     await expect(controller.getQuery('viewer', 'zh-CN')).resolves.toEqual({
@@ -31,6 +29,20 @@ describe('ChatHomeOnboardingController', () => {
     const { query } = await controller.getQuery('viewer', 'en-US');
     expect(query).toContain('Please save https://example.com/updated');
     expect(query).toContain('please call me A {url} $&');
+  });
+
+  it('reads the latest configured template and skips a missing locale', async () => {
+    process.env.CHAT_HOME_ONBOARDING_TEMPLATE_EN =
+      'Updated text: {url}, {username}';
+    await expect(controller.getQuery('viewer', 'en')).resolves.toEqual({
+      query: 'Updated text: https://example.com/article, A {url} $&',
+    });
+    delete process.env.CHAT_HOME_ONBOARDING_TEMPLATE_ZH;
+    find.mockClear();
+    await expect(controller.getQuery('viewer', 'zh-CN')).resolves.toEqual({
+      query: null,
+    });
+    expect(find).not.toHaveBeenCalled();
   });
 
   it('renders the normalized HTTPS link', async () => {

@@ -2,7 +2,9 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
+import type { APIKey } from 'omniboxd/api-key/api-key.entity';
 import { BaseApp } from 'omniboxd/applications/apps/base-app';
+import { BotBase } from 'omniboxd/applications/apps/bot-base';
 import { QQBot } from 'omniboxd/applications/apps/qq-bot';
 import { TelegramBot } from 'omniboxd/applications/apps/telegram-bot';
 import { WechatBot } from 'omniboxd/applications/apps/wechat-bot';
@@ -68,6 +70,21 @@ export class ApplicationsService {
       return true;
     }
     return enabledAppIds.includes(appId);
+  }
+
+  async isBotApiKey(apiKey: Pick<APIKey, 'id' | 'userId' | 'namespaceId'>) {
+    const applications = await this.applicationsRepository.find({
+      select: { appId: true },
+      where: {
+        apiKeyId: apiKey.id,
+        userId: apiKey.userId,
+        namespaceId: apiKey.namespaceId,
+      },
+    });
+
+    return applications.some(
+      ({ appId }) => this.apps[appId] instanceof BotBase,
+    );
   }
 
   async findOne(

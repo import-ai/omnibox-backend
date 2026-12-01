@@ -202,13 +202,29 @@ describe('OpenResourcesController (e2e)', () => {
 
       const content = 'Resource content #tag1 #tag2';
       const cases = [
-        { key: apiKeyValue, skip: false, tags: [] },
-        { key: botKey, skip: false, tags: ['tag1', 'tag2'] },
-        { key: botKey, skip: true, tags: [] },
-        { key: botKey, skip: false, tags: ['tag1', 'tag2'], legacy: true },
+        { name: 'Ordinary API key', key: apiKeyValue, skip: false, tags: [] },
+        {
+          name: 'Chatbot with automatic tags',
+          key: botKey,
+          skip: false,
+          tags: ['tag1', 'tag2'],
+        },
+        {
+          name: 'Chatbot with tagging disabled',
+          key: botKey,
+          skip: true,
+          tags: [],
+        },
+        {
+          name: 'Legacy chatbot binding',
+          key: botKey,
+          skip: false,
+          tags: ['tag1', 'tag2'],
+          legacy: true,
+        },
       ];
 
-      for (const { key, skip, tags, legacy } of cases) {
+      for (const { name, key, skip, tags, legacy } of cases) {
         if (legacy) {
           await client.app
             .get(DataSource)
@@ -220,7 +236,7 @@ describe('OpenResourcesController (e2e)', () => {
           .post('/open/api/v1/resources')
           .set('Authorization', `Bearer ${key}`)
           .send({
-            name: 'Content tagging example',
+            name,
             content,
             skip_parsing_tags_from_content: skip,
           })

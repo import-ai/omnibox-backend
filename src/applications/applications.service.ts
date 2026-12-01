@@ -22,7 +22,8 @@ export interface FindAllOptions {
 
 @Injectable()
 export class ApplicationsService {
-  private readonly apps: Record<string, BaseApp> = {};
+  private readonly registeredApps: Record<string, BaseApp>;
+  private readonly apps: Record<string, BaseApp>;
 
   constructor(
     @InjectRepository(Applications)
@@ -46,21 +47,18 @@ export class ApplicationsService {
             .map((id) => id.trim())
             .filter((id) => id.length > 0);
 
-    if (this.isAppEnabled(WechatBot.appId, enabledAppIds)) {
-      this.apps[WechatBot.appId] = this.wechatBot;
-    }
-    if (this.isAppEnabled(QQBot.appId, enabledAppIds)) {
-      this.apps[QQBot.appId] = this.qqBot;
-    }
-    if (this.isAppEnabled(WechatClaw.appId, enabledAppIds)) {
-      this.apps[WechatClaw.appId] = this.wechatClaw;
-    }
-    if (this.isAppEnabled(WechatOaBot.appId, enabledAppIds)) {
-      this.apps[WechatOaBot.appId] = this.wechatOaBot;
-    }
-    if (this.isAppEnabled(TelegramBot.appId, enabledAppIds)) {
-      this.apps[TelegramBot.appId] = this.telegramBot;
-    }
+    this.registeredApps = {
+      [WechatBot.appId]: this.wechatBot,
+      [QQBot.appId]: this.qqBot,
+      [WechatClaw.appId]: this.wechatClaw,
+      [WechatOaBot.appId]: this.wechatOaBot,
+      [TelegramBot.appId]: this.telegramBot,
+    };
+    this.apps = Object.fromEntries(
+      Object.entries(this.registeredApps).filter(([appId]) =>
+        this.isAppEnabled(appId, enabledAppIds),
+      ),
+    );
   }
 
   private isAppEnabled(appId: string, enabledAppIds: string[] | null): boolean {
@@ -83,7 +81,7 @@ export class ApplicationsService {
     });
 
     return applications.some(
-      ({ appId }) => this.apps[appId] instanceof BotBase,
+      ({ appId }) => this.registeredApps[appId] instanceof BotBase,
     );
   }
 

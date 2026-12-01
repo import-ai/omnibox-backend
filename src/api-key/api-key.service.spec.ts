@@ -13,7 +13,7 @@ import { CurrentInfoService } from 'omniboxd/namespaces/current-info.service';
 import { NamespacesService } from 'omniboxd/namespaces/namespaces.service';
 import { PermissionsService } from 'omniboxd/permissions/permissions.service';
 import { ResourcePermission } from 'omniboxd/permissions/resource-permission.enum';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 
 import { CreateAPIKeyDto } from './api-key.dto';
 import {
@@ -719,8 +719,11 @@ describe('APIKeyService', () => {
         apiKeyId: apiKeyId,
       });
 
-      // Verify API key was deleted after
-      expect(apiKeyRepository.softDelete).toHaveBeenCalledWith(apiKeyId);
+      // Verify API key was deleted after, only while it was still live
+      expect(apiKeyRepository.softDelete).toHaveBeenCalledWith({
+        id: apiKeyId,
+        deletedAt: IsNull(),
+      });
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
@@ -741,8 +744,30 @@ describe('APIKeyService', () => {
         apiKeyId: apiKeyId,
       });
 
-      // Verify API key was deleted
-      expect(apiKeyRepository.softDelete).toHaveBeenCalledWith(apiKeyId);
+      // Verify API key was deleted while it was still live
+      expect(apiKeyRepository.softDelete).toHaveBeenCalledWith({
+        id: apiKeyId,
+        deletedAt: IsNull(),
+      });
+    });
+
+    it('does not notify when a concurrent delete already removed the key', async () => {
+      applicationsRepository.find.mockResolvedValue([
+        wechatOaApplication('openid-1'),
+      ]);
+      apiKeyRepository.softDelete.mockResolvedValue({ affected: 0 } as any);
+      configService.get.mockReturnValue('http://bot.local');
+
+      await expect(service.delete('test-api-key-id')).rejects.toMatchObject({
+        code: 'API_KEY_NOT_FOUND',
+      });
+      await flushFetch();
+
+      expect(apiKeyRepository.softDelete).toHaveBeenCalledWith({
+        id: 'test-api-key-id',
+        deletedAt: IsNull(),
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it('notifies the official account bound to the deleted key', async () => {

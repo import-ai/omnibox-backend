@@ -30,7 +30,7 @@ import { NamespacesService } from 'omniboxd/namespaces/namespaces.service';
 import { PermissionsService } from 'omniboxd/permissions/permissions.service';
 import { ResourcePermission } from 'omniboxd/permissions/resource-permission.enum';
 import { getActiveTraceHeaders } from 'omniboxd/tracing/trace-headers';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 
 export interface DeleteAPIKeyOptions {
   /** Notify the assistants bound to this key about the deletion. The bot's
@@ -228,8 +228,13 @@ export class APIKeyService {
       apiKeyId: id,
     });
 
-    // Then delete the API key itself
-    const result = await this.apiKeyRepository.softDelete(id);
+    // Then delete the API key itself. The condition makes the delete the
+    // single winner when two requests race: only the request whose update
+    // changed a live row may notify the assistants.
+    const result = await this.apiKeyRepository.softDelete({
+      id,
+      deletedAt: IsNull(),
+    });
     if ((result.affected || 0) === 0) {
       const message = this.i18n.t('apikey.errors.apiKeyNotFound');
       throw new AppException(

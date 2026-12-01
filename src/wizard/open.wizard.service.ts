@@ -26,6 +26,26 @@ import { StreamService } from 'omniboxd/wizard/stream.service';
 import { WizardService } from 'omniboxd/wizard/wizard.service';
 import { EntityNotFoundError } from 'typeorm';
 
+// `ended_approval_ids` rides along on every status so a bot can clear a stale
+// approval pointer even while the new turn is still pending.
+export type BotMessageResult =
+  | {
+      status: 'pending' | 'failed' | 'stopped' | 'superseded';
+      ended_approval_ids?: string[];
+    }
+  | {
+      status: 'approval';
+      reply_id: string;
+      interrupts: unknown[];
+      ended_approval_ids?: string[];
+    }
+  | {
+      status: 'complete';
+      reply_id: string;
+      content: string;
+      ended_approval_ids?: string[];
+    };
+
 @Injectable()
 export class OpenWizardService {
   constructor(
@@ -96,7 +116,7 @@ export class OpenWizardService {
     namespaceId: string,
     conversationId: string,
     requestId: string,
-  ) {
+  ): Promise<BotMessageResult> {
     await this.conversationsService.findOneForUserInNamespace(
       conversationId,
       userId,
@@ -107,7 +127,7 @@ export class OpenWizardService {
     const endedApprovalIds = await this.streamService
       .submissionEndedApprovals(namespaceId, conversationId, userId, requestId)
       .catch(() => []);
-    const withEnded = <T extends Record<string, unknown>>(result: T) =>
+    const withEnded = (result: BotMessageResult): BotMessageResult =>
       endedApprovalIds.length > 0
         ? { ...result, ended_approval_ids: endedApprovalIds }
         : result;

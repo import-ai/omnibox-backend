@@ -677,18 +677,23 @@ describe('APIKeyService', () => {
 
   describe('delete', () => {
     const flushFetch = () => new Promise((resolve) => setImmediate(resolve));
-    const wechatOaApplication = (
-      openid: unknown,
+    const application = (
+      appId: string,
+      primaryKey: unknown,
       apiKeyId = 'test-api-key-id',
     ) =>
       ({
-        id: `app-${String(openid)}`,
+        id: `app-${appId}-${String(primaryKey)}`,
         namespaceId: 'test-namespace-id',
         userId: 'test-user-id',
-        appId: WECHAT_OA_APP_ID,
+        appId,
         apiKeyId,
-        attrs: { primary_key: openid },
+        attrs: { primary_key: primaryKey },
       }) as unknown as Applications;
+    const wechatOaApplication = (
+      openid: unknown,
+      apiKeyId = 'test-api-key-id',
+    ) => application(WECHAT_OA_APP_ID, openid, apiKeyId);
 
     it('should delete API key and cascade delete related applications', async () => {
       const apiKeyId = 'test-api-key-id';
@@ -701,6 +706,13 @@ describe('APIKeyService', () => {
       apiKeyRepository.softDelete.mockResolvedValue({ affected: 1 } as any);
 
       await service.delete(apiKeyId);
+
+      // Verify all bound rows, including the ones assistant management
+      // soft-deleted, were read before the delete.
+      expect(applicationsRepository.find).toHaveBeenCalledWith({
+        where: { apiKeyId: apiKeyId },
+        withDeleted: true,
+      });
 
       // Verify applications were deleted first
       expect(applicationsRepository.softDelete).toHaveBeenCalledWith({
@@ -754,7 +766,6 @@ describe('APIKeyService', () => {
       expect(applicationsRepository.find).toHaveBeenCalledWith({
         where: {
           apiKeyId: 'test-api-key-id',
-          appId: WECHAT_OA_APP_ID,
         },
         withDeleted: true,
       });
@@ -800,9 +811,95 @@ describe('APIKeyService', () => {
       ]);
     });
 
+    it.each([
+      ['qq_bot', '/api/v1/qq/unbound'],
+      ['telegram_bot', '/api/v1/telegram/unbound'],
+      ['wechat_clawbot', '/api/v1/wechat_clawbot/unbound'],
+    ])(
+      'notifies the %s assistant bound to the deleted key',
+      async (appId, path) => {
+        applicationsRepository.find.mockResolvedValue([
+          application(appId, 'primary-1'),
+        ]);
+        apiKeyRepository.softDelete.mockResolvedValue({ affected: 1 } as any);
+        configService.get.mockReturnValue('http://bot.local');
+        fetchMock.mockResolvedValue({ ok: true } as Response);
+
+        await service.delete('test-api-key-id');
+        await flushFetch();
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(fetchMock).toHaveBeenCalledWith(
+          `http://bot.local${path}`,
+          expect.objectContaining({
+            method: 'POST',
+            body: JSON.stringify({
+              primary_key: 'primary-1',
+              api_key_id: 'test-api-key-id',
+            }),
+          }),
+        );
+      },
+    );
+
+    it('notifies each bound assistant once', async () => {
+      applicationsRepository.find.mockResolvedValue([
+        wechatOaApplication('openid-1'),
+        application('qq_bot', 'qq-user'),
+        application('telegram_bot', 'telegram:42'),
+        application('wechat_clawbot', 'claw-account'),
+      ]);
+      apiKeyRepository.softDelete.mockResolvedValue({ affected: 1 } as any);
+      configService.get.mockReturnValue('http://bot.local');
+      fetchMock.mockResolvedValue({ ok: true } as Response);
+
+      await service.delete('test-api-key-id');
+      await flushFetch();
+
+      const calls = fetchMock.mock.calls.map(([url, init]) => [
+        url,
+        JSON.parse(init.body as string),
+      ]);
+      expect(calls).toEqual([
+        [
+          'http://bot.local/api/v1/wechat_oa/unbound',
+          { openid: 'openid-1', api_key_id: 'test-api-key-id' },
+        ],
+        [
+          'http://bot.local/api/v1/qq/unbound',
+          { primary_key: 'qq-user', api_key_id: 'test-api-key-id' },
+        ],
+        [
+          'http://bot.local/api/v1/telegram/unbound',
+          { primary_key: 'telegram:42', api_key_id: 'test-api-key-id' },
+        ],
+        [
+          'http://bot.local/api/v1/wechat_clawbot/unbound',
+          { primary_key: 'claw-account', api_key_id: 'test-api-key-id' },
+        ],
+      ]);
+    });
+
+    it('dedupes rows by assistant and primary key', async () => {
+      applicationsRepository.find.mockResolvedValue([
+        application('qq_bot', 'qq-user'),
+        application('qq_bot', 'qq-user'),
+        wechatOaApplication('openid-1'),
+        wechatOaApplication('openid-1'),
+      ]);
+      apiKeyRepository.softDelete.mockResolvedValue({ affected: 1 } as any);
+      configService.get.mockReturnValue('http://bot.local');
+      fetchMock.mockResolvedValue({ ok: true } as Response);
+
+      await service.delete('test-api-key-id');
+      await flushFetch();
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
     it('does not notify for other applications', async () => {
       applicationsRepository.find.mockResolvedValue([
-        { ...wechatOaApplication('openid-1'), appId: 'qq_bot' },
+        application('wechat_bot', 'wecom-user'),
       ]);
       apiKeyRepository.softDelete.mockResolvedValue({ affected: 1 } as any);
       configService.get.mockReturnValue('http://bot.local');

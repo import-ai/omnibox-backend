@@ -3531,6 +3531,28 @@ export class StreamService implements OnModuleDestroy {
     return receipt;
   }
 
+  // Approvals this submission's delivery already drove to a terminal reject:
+  // bots clear their matching pending pointer and nothing is waiting on them.
+  async submissionEndedApprovals(
+    namespaceId: string,
+    conversationId: string,
+    userId: string,
+    id?: string,
+  ): Promise<string[]> {
+    if (!id) return [];
+    try {
+      const queue = await this.submissionQueue();
+      if (!queue) return [];
+      return await queue.endedApprovals(
+        queue.key(getStreamKey(namespaceId, conversationId, userId)),
+        id,
+      );
+    } catch (error) {
+      this.logger.warn({ message: 'Ended approvals unavailable', error });
+      return [];
+    }
+  }
+
   @Interval(1500)
   async drainConversationSubmissions() {
     const queue = await this.submissionQueue();
@@ -3632,6 +3654,7 @@ export class StreamService implements OnModuleDestroy {
     const settings = (original?.attrs ?? approval?.attrs) as
       | Pick<AgentRequestDto, 'edition' | 'level' | 'enable_thinking'>
       | undefined;
+    let confirmed = false;
     try {
       const stream = await this.openUserAgentStream(
         userId,
@@ -3670,6 +3693,7 @@ export class StreamService implements OnModuleDestroy {
         ),
       );
       if (terminal.response_type === 'error') throw new Error(terminal.message);
+      confirmed = true;
     } catch (failure) {
       if (
         !(
@@ -3680,6 +3704,50 @@ export class StreamService implements OnModuleDestroy {
         )
       )
         throw failure;
+    }
+    // Only a reject driven to terminal done proves the approval is no longer
+    // pending; the swallowed errors above only prove it may still be open.
+    if (confirmed && error.code === 'PENDING_INTERRUPT')
+      await this.recordEndedApproval(job, id);
+  }
+
+  private async recordEndedApproval(
+    job: ConversationSubmission,
+    approvalId: string,
+  ) {
+    const requestId = job.body.client_request_id;
+    const details = {
+      request_id: requestId,
+      conversation_id: job.conversationId,
+      ended_approval_id: approvalId,
+    };
+    if (!requestId) {
+      this.logger.warn({ message: 'Ended approval not recorded', ...details });
+      return;
+    }
+    try {
+      const queue = await this.submissionQueue();
+      if (!queue) {
+        this.logger.warn({
+          message: 'Ended approval not recorded',
+          ...details,
+        });
+        return;
+      }
+      await queue.recordEndedApproval(
+        queue.key(
+          getStreamKey(job.namespaceId, job.conversationId, job.userId),
+        ),
+        requestId,
+        approvalId,
+      );
+      this.logger.log({ message: 'Ended approval recorded', ...details });
+    } catch (error) {
+      this.logger.warn({
+        message: 'Ended approval not recorded',
+        ...details,
+        error,
+      });
     }
   }
 

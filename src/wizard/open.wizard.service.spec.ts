@@ -15,6 +15,7 @@ describe('OpenWizardService', () => {
     submitConversationMessage: jest.Mock;
     isConversationStreaming: jest.Mock;
     submissionStatus: jest.Mock;
+    submissionEndedApprovals: jest.Mock;
   };
   let messagesService: {
     findOneForUser: jest.Mock;
@@ -32,6 +33,7 @@ describe('OpenWizardService', () => {
       submitConversationMessage: jest.fn(),
       isConversationStreaming: jest.fn().mockResolvedValue(false),
       submissionStatus: jest.fn(),
+      submissionEndedApprovals: jest.fn().mockResolvedValue([]),
     };
     messagesService = {
       findOneForUser: jest.fn(),
@@ -271,6 +273,253 @@ describe('OpenWizardService', () => {
     await expect(
       service.botMessageResult('u', 'n', 'c', 'run'),
     ).resolves.toEqual({ status: 'stopped' });
+  });
+
+  describe('ended approvals on bot message results', () => {
+    const input = (
+      attrs: Record<string, unknown> = { turn_run_id: 'run' },
+    ) => ({
+      id: 'input',
+      parentId: undefined,
+      message: { role: OpenAIMessageRole.USER, content: 'question' },
+      status: MessageStatus.SUCCESS,
+      attrs,
+    });
+    const answer = (
+      id: string,
+      parentId: string | undefined,
+      status: MessageStatus,
+      message: { content?: string; tool_calls?: unknown[] } = {},
+      attrs: Record<string, unknown> = { turn_run_id: 'run' },
+    ) => ({
+      id,
+      parentId,
+      message: { role: OpenAIMessageRole.ASSISTANT, ...message },
+      status,
+      attrs,
+    });
+    const run = () => service.botMessageResult('u', 'n', 'c', 'run');
+
+    beforeEach(() => {
+      conversationsService.findOneForUserInNamespace.mockResolvedValue({
+        id: 'conversation-1',
+      });
+      streamService.submissionEndedApprovals.mockResolvedValue(['old-1']);
+    });
+
+    it.each([
+      [
+        'a stopped input',
+        () => {
+          messagesService.findSubmitted.mockResolvedValue({
+            status: MessageStatus.STOPPED,
+          });
+        },
+        { status: 'stopped' },
+      ],
+      [
+        'a pending receipt',
+        () => {
+          messagesService.findSubmitted.mockResolvedValue(undefined);
+          streamService.submissionStatus.mockResolvedValue({
+            disposition: 'queued',
+          });
+        },
+        { status: 'pending' },
+      ],
+      [
+        'a failed receipt',
+        () => {
+          messagesService.findSubmitted.mockResolvedValue(undefined);
+          streamService.submissionStatus.mockResolvedValue({
+            disposition: 'failed',
+          });
+        },
+        { status: 'failed' },
+      ],
+      [
+        'a later question in the run',
+        () => {
+          messagesService.findSubmitted.mockResolvedValue(input());
+          messagesService.findAll.mockResolvedValue([
+            input(),
+            {
+              id: 'next-question',
+              parentId: 'input',
+              message: { role: OpenAIMessageRole.USER, content: 'next' },
+              status: MessageStatus.SUCCESS,
+              attrs: { turn_run_id: 'run' },
+            },
+          ]);
+        },
+        { status: 'superseded' },
+      ],
+      [
+        'a stopped run stamp',
+        () => {
+          messagesService.findSubmitted.mockResolvedValue(input());
+          messagesService.findAll.mockResolvedValue([
+            input(),
+            answer(
+              'answer',
+              'input',
+              MessageStatus.FAILED,
+              {},
+              {
+                turn_run_id: 'run',
+                stopped_runs: ['run'],
+              },
+            ),
+          ]);
+        },
+        { status: 'stopped' },
+      ],
+      [
+        'an open approval',
+        () => {
+          messagesService.findSubmitted.mockResolvedValue(input());
+          messagesService.findAll.mockResolvedValue([
+            input(),
+            answer(
+              'answer',
+              'input',
+              MessageStatus.SUCCESS,
+              {},
+              {
+                turn_run_id: 'run',
+                tool_call: { interrupts: [{ name: 'edit_resource' }] },
+              },
+            ),
+          ]);
+        },
+        {
+          status: 'approval',
+          reply_id: 'answer',
+          interrupts: expect.any(Array),
+        },
+      ],
+      [
+        'an end-turn decision',
+        () => {
+          messagesService.findSubmitted.mockResolvedValue(input());
+          messagesService.findAll.mockResolvedValue([
+            input(),
+            answer(
+              'answer',
+              'input',
+              MessageStatus.SUCCESS,
+              {},
+              {
+                turn_run_id: 'run',
+                tool_call: { interrupts: [{ name: 'edit_resource' }] },
+              },
+            ),
+            {
+              id: 'decision',
+              parentId: 'answer',
+              message: { role: OpenAIMessageRole.USER, content: '' },
+              status: MessageStatus.SUCCESS,
+              attrs: {
+                tool_call: { decisions: [{ type: 'reject', end_turn: true }] },
+              },
+            },
+          ]);
+        },
+        { status: 'superseded' },
+      ],
+      [
+        'a stopped answer',
+        () => {
+          messagesService.findSubmitted.mockResolvedValue(input());
+          messagesService.findAll.mockResolvedValue([
+            input(),
+            answer('answer', 'input', MessageStatus.STOPPED),
+          ]);
+        },
+        { status: 'stopped' },
+      ],
+      [
+        'a completed answer',
+        () => {
+          messagesService.findSubmitted.mockResolvedValue(input());
+          messagesService.findAll.mockResolvedValue([
+            input(),
+            answer('answer', 'input', MessageStatus.SUCCESS, {
+              content: 'done',
+            }),
+          ]);
+        },
+        { status: 'complete', reply_id: 'answer', content: 'done' },
+      ],
+      [
+        'a failed answer',
+        () => {
+          messagesService.findSubmitted.mockResolvedValue(input());
+          messagesService.findAll.mockResolvedValue([
+            input(),
+            answer('answer', 'input', MessageStatus.FAILED),
+          ]);
+        },
+        { status: 'failed' },
+      ],
+      [
+        'a streaming answer',
+        () => {
+          messagesService.findSubmitted.mockResolvedValue(input());
+          messagesService.findAll.mockResolvedValue([
+            input(),
+            answer('answer', 'input', MessageStatus.STREAMING),
+          ]);
+          streamService.isConversationStreaming.mockResolvedValue(true);
+        },
+        { status: 'pending' },
+      ],
+      [
+        'an unfinished idle answer',
+        () => {
+          messagesService.findSubmitted.mockResolvedValue(input());
+          messagesService.findAll.mockResolvedValue([
+            input(),
+            answer('answer', 'input', MessageStatus.STREAMING),
+          ]);
+        },
+        { status: 'failed' },
+      ],
+    ])(
+      'adds the ended approval ids to %s',
+      async (_name, arrange, expected) => {
+        arrange();
+        await expect(run()).resolves.toEqual({
+          ...expected,
+          ended_approval_ids: ['old-1'],
+        });
+        expect(streamService.submissionEndedApprovals).toHaveBeenCalledWith(
+          'n',
+          'c',
+          'u',
+          'run',
+        );
+      },
+    );
+
+    it('adds no field when the submission reported nothing', async () => {
+      streamService.submissionEndedApprovals.mockResolvedValue([]);
+      messagesService.findSubmitted.mockResolvedValue({
+        status: MessageStatus.STOPPED,
+      });
+      await expect(run()).resolves.toEqual({ status: 'stopped' });
+      expect(streamService.submissionEndedApprovals).toHaveBeenCalledTimes(1);
+    });
+
+    it('treats an unreadable ended list as empty', async () => {
+      streamService.submissionEndedApprovals.mockRejectedValue(
+        new Error('redis down'),
+      );
+      messagesService.findSubmitted.mockResolvedValue({
+        status: MessageStatus.STOPPED,
+      });
+      await expect(run()).resolves.toEqual({ status: 'stopped' });
+    });
   });
 
   it('creates a new conversation when parent_message_id is absent', async () => {

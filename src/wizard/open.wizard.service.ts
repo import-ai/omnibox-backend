@@ -102,12 +102,22 @@ export class OpenWizardService {
       userId,
       namespaceId,
     );
+    // The delivery may have ended a queued approval; the bot needs those ids
+    // even while the new turn is still pending.
+    const endedApprovalIds = await this.streamService
+      .submissionEndedApprovals(namespaceId, conversationId, userId, requestId)
+      .catch(() => []);
+    const withEnded = <T extends Record<string, unknown>>(result: T) =>
+      endedApprovalIds.length > 0
+        ? { ...result, ended_approval_ids: endedApprovalIds }
+        : result;
     const input = await this.messagesService.findSubmitted(
       userId,
       conversationId,
       requestId,
     );
-    if (input?.status === MessageStatus.STOPPED) return { status: 'stopped' };
+    if (input?.status === MessageStatus.STOPPED)
+      return withEnded({ status: 'stopped' });
     if (!input || input.status !== MessageStatus.SUCCESS) {
       const receipt = await this.streamService.submissionStatus(
         namespaceId,
@@ -117,9 +127,9 @@ export class OpenWizardService {
       );
       if (!receipt || Array.isArray(receipt))
         throw new NotFoundException('Message not found');
-      return {
+      return withEnded({
         status: receipt.disposition === 'failed' ? 'failed' : 'pending',
-      };
+      });
     }
 
     const rows = await this.messagesService.findAll(userId, conversationId);
@@ -143,9 +153,9 @@ export class OpenWizardService {
           follows(row.id, input.id),
       )
     )
-      return { status: 'superseded' };
+      return withEnded({ status: 'superseded' });
     if (rows.some((row) => row.attrs?.stopped_runs?.includes(runId)))
-      return { status: 'stopped' };
+      return withEnded({ status: 'stopped' });
 
     let answer = runRows.findLast(
       (row) =>
@@ -160,20 +170,21 @@ export class OpenWizardService {
           row.attrs?.tool_call?.decisions?.length,
       );
       if (!decision)
-        return {
+        return withEnded({
           status: 'approval',
           reply_id: answer.id,
           interrupts: answer.attrs.tool_call.interrupts,
-        };
+        });
       if (decision.attrs?.tool_call?.decisions?.some((item) => item.end_turn))
-        return { status: 'superseded' };
+        return withEnded({ status: 'superseded' });
       answer = rows.findLast(
         (row) =>
           row.attrs?.turn_id === decision.id &&
           row.message.role === OpenAIMessageRole.ASSISTANT,
       );
     }
-    if (answer?.status === MessageStatus.STOPPED) return { status: 'stopped' };
+    if (answer?.status === MessageStatus.STOPPED)
+      return withEnded({ status: 'stopped' });
     // The requested turn's own final answer wins even while a later turn (or
     // another steer) keeps the conversation streaming.
     if (
@@ -181,13 +192,14 @@ export class OpenWizardService {
       answer.message.content &&
       !answer.message.tool_calls?.length
     )
-      return {
+      return withEnded({
         status: 'complete',
         reply_id: answer.id,
         content: answer.message.content,
-      };
+      });
     // A terminal failure of the requested turn is its outcome, not pending.
-    if (answer?.status === MessageStatus.FAILED) return { status: 'failed' };
+    if (answer?.status === MessageStatus.FAILED)
+      return withEnded({ status: 'failed' });
     // Only a non-terminal or absent answer waits for the conversation to idle.
     if (
       await this.streamService.isConversationStreaming(
@@ -196,18 +208,18 @@ export class OpenWizardService {
         userId,
       )
     )
-      return { status: 'pending' };
+      return withEnded({ status: 'pending' });
     if (
       answer?.status !== MessageStatus.SUCCESS ||
       !answer.message.content ||
       answer.message.tool_calls?.length
     )
-      return { status: 'failed' };
-    return {
+      return withEnded({ status: 'failed' });
+    return withEnded({
       status: 'complete',
       reply_id: answer.id,
       content: answer.message.content,
-    };
+    });
   }
 
   async ask(

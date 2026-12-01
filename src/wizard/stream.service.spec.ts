@@ -5518,6 +5518,201 @@ describe('conversation submission admission', () => {
     });
   });
 
+  describe('ended approval reporting', () => {
+    const approvalJob = {
+      userId: 'u',
+      namespaceId: 'n',
+      conversationId: 'c',
+      body: {
+        query: 'Continue',
+        tools: [],
+        client_request_id: requestId,
+      },
+    };
+    const pendingInterrupt = () =>
+      new AppException('Approval pending', 'PENDING_INTERRUPT', 409, {
+        message_id: 'approval',
+        interrupt_count: 2,
+      });
+
+    function rejectionService(
+      approval: { attrs: Record<string, unknown> } = {
+        attrs: { edition: 'pro' },
+      },
+    ) {
+      const service = createService({
+        messagesService: {
+          findOneInConversation: jest
+            .fn()
+            .mockResolvedValueOnce(approval)
+            .mockResolvedValueOnce({ attrs: { edition: 'pro' } }),
+        },
+      });
+      const record = jest
+        .spyOn(service as any, 'recordEndedApproval')
+        .mockResolvedValue(undefined);
+      const start = jest.spyOn(service as any, 'openUserAgentStream');
+      return { service, record, start };
+    }
+
+    it('records the rejected approval after its reject reaches terminal done', async () => {
+      const { service, record, start } = rejectionService();
+      start.mockResolvedValue(of({ data: '{"response_type":"done"}' }));
+
+      await expect(
+        (service as any).rejectQueuedApproval(approvalJob, pendingInterrupt()),
+      ).resolves.toBeUndefined();
+
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(record).toHaveBeenCalledWith(approvalJob, 'approval');
+    });
+
+    it('records nothing when the reject stream ends in an error', async () => {
+      const { service, record, start } = rejectionService();
+      start.mockResolvedValue(
+        of({ data: '{"response_type":"error","message":"reject failed"}' }),
+      );
+
+      await expect(
+        (service as any).rejectQueuedApproval(approvalJob, pendingInterrupt()),
+      ).rejects.toThrow('reject failed');
+      expect(record).not.toHaveBeenCalled();
+    });
+
+    it.each(['INTERRUPT_ALREADY_DECIDED', 'CONVERSATION_BUSY'])(
+      'records nothing when the resume is refused as %s',
+      async (code) => {
+        const { service, record, start } = rejectionService();
+        start.mockRejectedValue(new AppException('refused', code, 409));
+
+        await expect(
+          (service as any).rejectQueuedApproval(
+            approvalJob,
+            pendingInterrupt(),
+          ),
+        ).resolves.toBeUndefined();
+        expect(record).not.toHaveBeenCalled();
+      },
+    );
+
+    it('rethrows unexpected failures without recording', async () => {
+      const { service, record, start } = rejectionService();
+      start.mockRejectedValue(new AppException('broken', 'WIZARD_ERROR', 500));
+
+      await expect(
+        (service as any).rejectQueuedApproval(approvalJob, pendingInterrupt()),
+      ).rejects.toMatchObject({ code: 'WIZARD_ERROR' });
+      expect(record).not.toHaveBeenCalled();
+    });
+
+    it('records nothing for a replayed DECISION_NOT_APPLIED decision', async () => {
+      const { service, record, start } = rejectionService({
+        attrs: {
+          edition: 'pro',
+          tool_call: { decisions: [{ type: 'reject', end_turn: true }] },
+        },
+      });
+      start.mockResolvedValue(of({ data: '{"response_type":"done"}' }));
+
+      await expect(
+        (service as any).rejectQueuedApproval(
+          approvalJob,
+          new AppException(
+            'Decision not applied',
+            'DECISION_NOT_APPLIED',
+            409,
+            {
+              message_id: 'decision',
+              interrupt_count: 1,
+            },
+          ),
+        ),
+      ).resolves.toBeUndefined();
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(record).not.toHaveBeenCalled();
+    });
+
+    it('keeps the reject result when recording fails', async () => {
+      const { service, start } = rejectionService();
+      start.mockResolvedValue(of({ data: '{"response_type":"done"}' }));
+      jest
+        .spyOn(service as any, 'submissionQueue')
+        .mockRejectedValue(new Error('Redis down'));
+
+      await expect(
+        (service as any).rejectQueuedApproval(approvalJob, pendingInterrupt()),
+      ).resolves.toBeUndefined();
+    });
+
+    it('stores the id on the submission record of the job scope', async () => {
+      const service = createService({
+        messagesService: {
+          findOneInConversation: jest
+            .fn()
+            .mockResolvedValueOnce({ attrs: { turn_id: 'original' } })
+            .mockResolvedValueOnce({ attrs: { edition: 'pro' } }),
+        },
+      });
+      jest
+        .spyOn(service as any, 'openUserAgentStream')
+        .mockResolvedValue(of({ data: '{"response_type":"done"}' }));
+      const store = {
+        hGet: jest.fn().mockResolvedValue(null),
+        hSet: jest.fn().mockResolvedValue(1),
+      };
+      const queue = new ConversationSubmissions(store as any, 'submissions');
+      jest.spyOn(service as any, 'submissionQueue').mockResolvedValue(queue);
+
+      await (service as any).rejectQueuedApproval(
+        approvalJob,
+        pendingInterrupt(),
+      );
+
+      const key = queue.key(getStreamKey('n', 'c', 'u'));
+      expect(store.hGet).toHaveBeenCalledWith(
+        key + ':' + requestId,
+        'ended_approvals',
+      );
+      expect(store.hSet).toHaveBeenCalledWith(
+        key + ':' + requestId,
+        'ended_approvals',
+        JSON.stringify(['approval']),
+      );
+    });
+
+    it('reads ended approvals for a submission and treats failures as empty', async () => {
+      const service = createService({});
+      const store = {
+        hGet: jest
+          .fn()
+          .mockResolvedValueOnce(JSON.stringify(['approval']))
+          .mockRejectedValueOnce(new Error('Redis down')),
+      };
+      const queue = new ConversationSubmissions(store as any, 'submissions');
+      const queueSpy = jest
+        .spyOn(service as any, 'submissionQueue')
+        .mockResolvedValue(queue);
+
+      await expect(
+        service.submissionEndedApprovals('n', 'c', 'u', requestId),
+      ).resolves.toEqual(['approval']);
+      await expect(
+        service.submissionEndedApprovals('n', 'c', 'u', requestId),
+      ).resolves.toEqual([]);
+      await expect(
+        service.submissionEndedApprovals('n', 'c', 'u', undefined),
+      ).resolves.toEqual([]);
+      expect(store.hGet).toHaveBeenCalledWith(
+        queue.key(getStreamKey('n', 'c', 'u')) + ':' + requestId,
+        'ended_approvals',
+      );
+      queueSpy.mockResolvedValue(undefined);
+      await expect(
+        service.submissionEndedApprovals('n', 'c', 'u', requestId),
+      ).resolves.toEqual([]);
+    });
+  });
+
   it.each(['reject', 'approve'])(
     'only resumes a rejected end-turn decision after an interrupted resume (%s)',
     async (type) => {

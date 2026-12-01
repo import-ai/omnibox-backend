@@ -520,6 +520,58 @@ describe('OpenWizardService', () => {
       });
       await expect(run()).resolves.toEqual({ status: 'stopped' });
     });
+
+    it('reads the ended ids only after the input status is known', async () => {
+      const order: string[] = [];
+      messagesService.findSubmitted.mockImplementation(() => {
+        order.push('status');
+        return { status: MessageStatus.STOPPED };
+      });
+      streamService.submissionEndedApprovals.mockImplementation(() => {
+        order.push('ended');
+        return Promise.resolve(['old-1']);
+      });
+
+      await expect(run()).resolves.toEqual({
+        status: 'stopped',
+        ended_approval_ids: ['old-1'],
+      });
+      expect(order).toEqual(['status', 'ended']);
+    });
+
+    it('reads the ended ids only after the approval status is computed', async () => {
+      const order: string[] = [];
+      messagesService.findSubmitted.mockImplementation(() => {
+        order.push('status');
+        return input();
+      });
+      messagesService.findAll.mockImplementation(() => {
+        order.push('tree');
+        return [
+          input(),
+          answer(
+            'answer',
+            'input',
+            MessageStatus.SUCCESS,
+            {},
+            {
+              turn_run_id: 'run',
+              tool_call: { interrupts: [{ name: 'edit_resource' }] },
+            },
+          ),
+        ];
+      });
+      streamService.submissionEndedApprovals.mockImplementation(() => {
+        order.push('ended');
+        return Promise.resolve(['old-1']);
+      });
+
+      await expect(run()).resolves.toMatchObject({
+        status: 'approval',
+        ended_approval_ids: ['old-1'],
+      });
+      expect(order).toEqual(['status', 'tree', 'ended']);
+    });
   });
 
   it('creates a new conversation when parent_message_id is absent', async () => {

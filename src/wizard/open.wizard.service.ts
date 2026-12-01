@@ -122,15 +122,24 @@ export class OpenWizardService {
       userId,
       namespaceId,
     );
-    // The delivery may have ended a queued approval; the bot needs those ids
-    // even while the new turn is still pending.
-    const endedApprovalIds = await this.streamService
-      .submissionEndedApprovals(namespaceId, conversationId, userId, requestId)
-      .catch(() => []);
-    const withEnded = (result: BotMessageResult): BotMessageResult =>
-      endedApprovalIds.length > 0
+    // Read the ended markers only once the status is known: a status naming a
+    // newer approval was necessarily computed after the delivery recorded the
+    // older approval as ended, so this order cannot miss that record.
+    const withEnded = async (
+      result: BotMessageResult,
+    ): Promise<BotMessageResult> => {
+      const endedApprovalIds = await this.streamService
+        .submissionEndedApprovals(
+          namespaceId,
+          conversationId,
+          userId,
+          requestId,
+        )
+        .catch(() => []);
+      return endedApprovalIds.length > 0
         ? { ...result, ended_approval_ids: endedApprovalIds }
         : result;
+    };
     const input = await this.messagesService.findSubmitted(
       userId,
       conversationId,

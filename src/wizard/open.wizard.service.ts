@@ -122,9 +122,10 @@ export class OpenWizardService {
       userId,
       namespaceId,
     );
-    // Read the ended markers only once the status is known: a status naming a
-    // newer approval was necessarily computed after the delivery recorded the
-    // older approval as ended, so this order cannot miss that record.
+    // Read the ended markers only once the status is known: the reject stream's
+    // terminal follows the conversation turn, so the record can land after the
+    // new approval is first visible. Reading last narrows that window; a bot
+    // that still sees a differing pending re-checks for a bounded time.
     const withEnded = async (
       result: BotMessageResult,
     ): Promise<BotMessageResult> => {

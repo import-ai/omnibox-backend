@@ -419,7 +419,7 @@ export class AuthService {
         },
         manager,
       );
-      await this.namespaceService.createUserNamespace(
+      const namespace = await this.namespaceService.createUserNamespace(
         user.id,
         user.username,
         tx,
@@ -434,6 +434,7 @@ export class AuthService {
           sub: user.id,
           username: user.username,
         }),
+        namespace_id: namespace.id,
       };
     });
   }

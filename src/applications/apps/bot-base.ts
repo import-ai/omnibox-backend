@@ -16,6 +16,9 @@ import { Repository } from 'typeorm';
 
 export interface BotCallbackRequestDto {
   key: string;
+  /** Binding session sent by the bot; kept in attrs after the binding. */
+  session_key?: string;
+  [key: string]: any;
 }
 
 export interface BotCallbackResponseDto {
@@ -42,6 +45,24 @@ export abstract class BotBase extends BaseApp {
       .createQueryBuilder()
       .where('app_id = :appId', { appId: constructor.appId })
       .andWhere("attrs->>'key' = :key", { key })
+      .getOne();
+  }
+
+  /**
+   * The bound application of a binding session. The first successful callback
+   * removes `attrs.key`, so a retried callback (the bot may have failed to
+   * write its KV after the backend commit) can only be matched by the
+   * `session_key` that the callback kept.
+   */
+  async getApplicationBySessionKey(
+    sessionKey: string,
+  ): Promise<Applications | null> {
+    const constructor = this.constructor as typeof BaseApp;
+
+    return await this.applicationsRepository
+      .createQueryBuilder()
+      .where('app_id = :appId', { appId: constructor.appId })
+      .andWhere("attrs->>'session_key' = :sessionKey", { sessionKey })
       .getOne();
   }
 
@@ -95,6 +116,20 @@ export abstract class BotBase extends BaseApp {
     const entity = await this.getApplicationByKey(key);
 
     if (!entity) {
+      // Idempotent retry of a callback that already bound this session: the
+      // bot lost its KV write after the backend commit and is retrying with
+      // the consumed key. Return the bound application and its current key
+      // instead of failing the binding permanently.
+      const sessionKey = rest.session_key;
+      if (typeof sessionKey === 'string' && sessionKey) {
+        const bound = await this.getApplicationBySessionKey(sessionKey);
+        if (bound?.apiKeyId) {
+          return {
+            application: ApplicationsResponseDto.fromEntity(bound),
+            api_key: await this.apiKeyService.findOne(bound.apiKeyId),
+          };
+        }
+      }
       const message = this.i18n.t('application.errors.invalidVerifyCode');
       throw new AppException(
         message,

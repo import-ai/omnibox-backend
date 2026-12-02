@@ -14,4 +14,8 @@ export class User extends Base {
 
   @Column()
   password: string;
+
+  /** The personal namespace a sign-up created for this user. */
+  @Column({ type: 'uuid', nullable: true })
+  registrationNamespaceId: string | null;
 }

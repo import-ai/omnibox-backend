@@ -172,4 +172,62 @@ describe('GoogleService', () => {
       AppException,
     );
   });
+
+  it('records the personal namespace on a new mobile sign-up', async () => {
+    const config = {
+      OBB_GOOGLE_IOS_CLIENT_ID: 'ios-client',
+      OBB_GOOGLE_ANDROID_CLIENT_ID: 'android-client',
+    };
+    const configService = {
+      get: jest.fn((key: string, fallback?: string) => config[key] ?? fallback),
+    } as unknown as ConfigService;
+    const jwtService = { sign: jest.fn().mockReturnValue('jwt-1') };
+    const userService = {
+      findByLoginId: jest.fn().mockResolvedValue(null),
+      findByEmail: jest.fn().mockResolvedValue(null),
+      createUserBinding: jest.fn().mockResolvedValue({
+        id: 'user-1',
+        username: 'alice',
+        email: 'alice@example.com',
+      }),
+    };
+    const namespaceService = {
+      createUserNamespace: jest.fn().mockResolvedValue({ id: 'ns-1' }),
+    };
+    const manager = { transaction: jest.fn(), update: jest.fn() };
+    manager.transaction.mockImplementation((callback) => callback(manager));
+    const dataSource = { manager };
+    const socialService = {
+      getValidUsername: jest.fn().mockResolvedValue('alice'),
+    };
+    const service = new GoogleService(
+      configService,
+      jwtService as never,
+      userService as never,
+      namespaceService as never,
+      dataSource as never,
+      { t: jest.fn() } as never,
+      socialService as never,
+    );
+    jest.mocked(fetchWithRetry).mockResolvedValue(
+      Response.json({
+        sub: 'google-sub',
+        email: 'alice@example.com',
+        email_verified: true,
+        aud: 'ios-client',
+      }),
+    );
+
+    await expect(
+      service.handleMobileCallback('id-token'),
+    ).resolves.toMatchObject({
+      id: 'user-1',
+      is_new_user: true,
+      access_token: 'jwt-1',
+    });
+    expect(namespaceService.createUserNamespace).toHaveBeenCalledTimes(1);
+    expect(manager.update).toHaveBeenCalledWith(expect.anything(), 'user-1', {
+      registrationNamespaceId: 'ns-1',
+    });
+  });
 });

@@ -158,11 +158,11 @@ export abstract class BotBase extends BaseApp {
     if (!entity) {
       // Idempotent retry of a callback that already bound this session: the
       // bot lost its KV write after the backend commit and is retrying with
-      // the consumed key. The route is authenticated by the bot's service
-      // token; the session_key is client-visible and only an idempotency key,
-      // so the retry must also identify the account of the original binding.
-      // Return the bound application and its current key instead of failing
-      // the binding permanently.
+      // the consumed key. The route is deployment-internal; the session_key is
+      // client-visible and only an idempotency key, so the retry must also
+      // identify the account of the original binding. Return the bound
+      // application and its current key instead of failing the binding
+      // permanently.
       const sessionKey = rest.session_key;
       if (typeof sessionKey === 'string' && sessionKey) {
         const bound = await this.getApplicationBySessionKey(sessionKey);

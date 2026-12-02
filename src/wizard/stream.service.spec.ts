@@ -5655,6 +5655,10 @@ describe('conversation submission admission', () => {
       expect(record).toHaveBeenCalledWith(approvalJob, 'approval-a');
       expect(record).not.toHaveBeenCalledWith(approvalJob, 'decision-1');
       expect(findOne).toHaveBeenCalledWith('approval-a', 'c', 'u');
+      // The parent is verified before the replay starts.
+      expect(findOne.mock.invocationCallOrder[1]).toBeLessThan(
+        start.mock.invocationCallOrder[0],
+      );
     });
 
     it('records nothing when the replayed decision ends in an error', async () => {
@@ -5672,14 +5676,27 @@ describe('conversation submission admission', () => {
       expect(record).not.toHaveBeenCalled();
     });
 
-    it('records nothing when the replayed decision parent is missing', async () => {
+    it('retries before replaying when the parent lookup fails', async () => {
       const { service, record, start, findOne } = replayService(rejectDecision);
-      findOne.mockRejectedValueOnce(new Error('not found'));
+      findOne.mockRejectedValueOnce(new Error('database unavailable'));
+      start.mockResolvedValue(of({ data: '{"response_type":"done"}' }));
+
+      await expect(
+        (service as any).rejectQueuedApproval(approvalJob, replayError()),
+      ).rejects.toThrow('database unavailable');
+      // The decision is still unapplied: the queue retry re-enters this path.
+      expect(start).not.toHaveBeenCalled();
+      expect(record).not.toHaveBeenCalled();
+    });
+
+    it('replays without recording when the parent is null', async () => {
+      const { service, record, start } = replayService(rejectDecision);
       start.mockResolvedValue(of({ data: '{"response_type":"done"}' }));
 
       await expect(
         (service as any).rejectQueuedApproval(approvalJob, replayError()),
       ).resolves.toBeUndefined();
+      expect(start).toHaveBeenCalledTimes(1);
       expect(record).not.toHaveBeenCalled();
     });
 
@@ -5693,7 +5710,7 @@ describe('conversation submission admission', () => {
         { message: { role: OpenAIMessageRole.ASSISTANT }, attrs: {} },
       ],
     ])(
-      'records nothing when the replayed decision parent is %s',
+      'replays without recording when the parent is %s',
       async (_name, parent) => {
         const { service, record, start } = replayService(
           rejectDecision,
@@ -5704,6 +5721,7 @@ describe('conversation submission admission', () => {
         await expect(
           (service as any).rejectQueuedApproval(approvalJob, replayError()),
         ).resolves.toBeUndefined();
+        expect(start).toHaveBeenCalledTimes(1);
         expect(record).not.toHaveBeenCalled();
       },
     );

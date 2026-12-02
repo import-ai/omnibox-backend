@@ -3654,6 +3654,26 @@ export class StreamService implements OnModuleDestroy {
     const settings = (original?.attrs ?? approval?.attrs) as
       | Pick<AgentRequestDto, 'edition' | 'level' | 'enable_thinking'>
       | undefined;
+    // A replayed decision names the decision message; the approval it ends is
+    // its parent. Resolve the parent before replaying: a transient lookup
+    // failure must retry the whole delivery while the decision is still
+    // unapplied, instead of losing the record after the replay reached done.
+    let replayedApprovalId: string | null = null;
+    if (error.code === 'DECISION_NOT_APPLIED') {
+      const parentId = approval?.parentId;
+      if (parentId) {
+        const parent = await this.messagesService.findOneInConversation(
+          parentId,
+          conversationId,
+          userId,
+        );
+        replayedApprovalId =
+          parent?.message?.role === OpenAIMessageRole.ASSISTANT &&
+          parent.attrs?.tool_call?.interrupts?.length
+            ? parentId
+            : null;
+      }
+    }
     let confirmed = false;
     try {
       const stream = await this.openUserAgentStream(
@@ -3713,35 +3733,18 @@ export class StreamService implements OnModuleDestroy {
       return;
     }
     if (error.code !== 'DECISION_NOT_APPLIED') return;
-    // A replayed decision names the decision message; the approval it ends is
-    // its parent. Record only a verified approval, never the decision itself.
-    const parentId = approval?.parentId;
-    let parent: Message | null = null;
-    try {
-      parent = parentId
-        ? await this.messagesService.findOneInConversation(
-            parentId,
-            conversationId,
-            userId,
-          )
-        : null;
-    } catch {
-      parent = null;
-    }
-    if (
-      !parentId ||
-      parent?.message?.role !== OpenAIMessageRole.ASSISTANT ||
-      !parent.attrs?.tool_call?.interrupts?.length
-    ) {
+    // A structural miss (no parent, or not an approval) still let the replay
+    // unblock the conversation; the record is skipped, never guessed.
+    if (!replayedApprovalId) {
       this.logger.warn({
         message: 'Ended approval not recorded',
         request_id: job.body.client_request_id,
         conversation_id: conversationId,
-        ended_approval_id: parentId,
+        ended_approval_id: approval?.parentId,
       });
       return;
     }
-    await this.recordEndedApproval(job, parentId);
+    await this.recordEndedApproval(job, replayedApprovalId);
   }
 
   private async recordEndedApproval(

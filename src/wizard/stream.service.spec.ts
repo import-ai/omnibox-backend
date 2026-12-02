@@ -7989,3 +7989,65 @@ describe('conversation lock active-stream bypass', () => {
     ).rejects.toMatchObject({ code: 'CONVERSATION_BUSY' });
   });
 });
+
+describe('StreamService approval state', () => {
+  function createApprovalStateService() {
+    const findOne = jest.fn();
+    const hasChildren = jest.fn();
+    const service = createService({
+      messagesService: { findOneInConversation: findOne, hasChildren },
+    });
+    return { service, findOne, hasChildren };
+  }
+
+  const approval = {
+    id: 'approval-1',
+    message: { role: OpenAIMessageRole.ASSISTANT },
+    attrs: { tool_call: { interrupts: [{ name: 'edit_resource' }] } },
+  };
+
+  for (const [state, decided] of [
+    ['open', false],
+    ['closed', true],
+  ] as const) {
+    it(`reports an interrupted approval with children=${decided} as ${state}`, async () => {
+      const { service, findOne, hasChildren } = createApprovalStateService();
+      findOne.mockResolvedValue(approval);
+      hasChildren.mockResolvedValue(decided);
+
+      await expect(service.approvalState('u', 'c', 'approval-1')).resolves.toBe(
+        state,
+      );
+      expect(findOne).toHaveBeenCalledWith('approval-1', 'c', 'u');
+      expect(hasChildren).toHaveBeenCalledWith('approval-1', 'c');
+    });
+  }
+
+  it.each([
+    ['a missing message', null],
+    [
+      'a user message',
+      {
+        id: 'message-1',
+        message: { role: OpenAIMessageRole.USER },
+        attrs: { tool_call: { interrupts: [{ name: 'edit_resource' }] } },
+      },
+    ],
+    [
+      'an assistant message without interrupts',
+      {
+        id: 'message-1',
+        message: { role: OpenAIMessageRole.ASSISTANT },
+        attrs: {},
+      },
+    ],
+  ])('reports %s as unknown', async (_name, message) => {
+    const { service, findOne, hasChildren } = createApprovalStateService();
+    findOne.mockResolvedValue(message);
+
+    await expect(service.approvalState('u', 'c', 'message-1')).resolves.toBe(
+      'unknown',
+    );
+    expect(hasChildren).not.toHaveBeenCalled();
+  });
+});

@@ -3553,6 +3553,32 @@ export class StreamService implements OnModuleDestroy {
     }
   }
 
+  // Durable liveness of one approval, for a bot whose ended record was lost:
+  // an interrupted assistant is pending until it has a child (decision or a
+  // later turn), the same predicates the stream admission uses.
+  async approvalState(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<'open' | 'closed' | 'unknown'> {
+    const message = await this.messagesService.findOneInConversation(
+      messageId,
+      conversationId,
+      userId,
+    );
+    if (
+      !message ||
+      message.message.role !== OpenAIMessageRole.ASSISTANT ||
+      !message.attrs?.tool_call?.interrupts?.length
+    )
+      return 'unknown';
+    const decided = await this.messagesService.hasChildren(
+      message.id,
+      conversationId,
+    );
+    return decided ? 'closed' : 'open';
+  }
+
   @Interval(1500)
   async drainConversationSubmissions() {
     const queue = await this.submissionQueue();

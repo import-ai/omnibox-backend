@@ -9,10 +9,6 @@ import { configureApp } from 'omniboxd/app/app-config';
 import * as request from 'supertest';
 import { App } from 'supertest/types';
 
-export const INTERNAL_TOKEN =
-  process.env.OBBOT_INTERNAL_TOKEN ?? 'e2e-internal-token';
-process.env.OBBOT_INTERNAL_TOKEN = INTERNAL_TOKEN;
-
 export function randomChoice(choices: string): string {
   return choices[Math.floor(Math.random() * choices.length)];
 }

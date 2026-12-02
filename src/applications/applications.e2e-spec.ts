@@ -4,7 +4,7 @@ import { TelegramBot } from 'omniboxd/applications/apps/telegram-bot';
 import { WechatBot } from 'omniboxd/applications/apps/wechat-bot';
 import { WechatClaw } from 'omniboxd/applications/apps/wechat-claw';
 import { WechatOaBot } from 'omniboxd/applications/apps/wechat-oa-bot';
-import { INTERNAL_TOKEN, TestClient } from 'test/test-client';
+import { TestClient } from 'test/test-client';
 
 describe('ApplicationsController (e2e)', () => {
   let client: TestClient;
@@ -127,7 +127,6 @@ describe('ApplicationsController (e2e)', () => {
         .expect(201);
       const callbackResponse = await client
         .post('/internal/api/v1/applications/wechat_bot/callback')
-        .set('X-Internal-Token', INTERNAL_TOKEN)
         .send({ key: createResponse.body.attrs.key })
         .expect(201);
       const apiKeyId = callbackResponse.body.api_key.id;
@@ -185,23 +184,6 @@ describe('Bound callback retry (e2e)', () => {
     await client.close();
   });
 
-  it('rejects an internal callback without the service token', async () => {
-    await client
-      .request()
-      .post('/internal/api/v1/applications/wechat_bot/callback')
-      .send({ key: '123456' })
-      .expect(HttpStatus.UNAUTHORIZED);
-  });
-
-  it('rejects an internal callback with a wrong service token', async () => {
-    await client
-      .request()
-      .post('/internal/api/v1/applications/wechat_bot/callback')
-      .set('X-Internal-Token', 'wrong-token')
-      .send({ key: '123456' })
-      .expect(HttpStatus.UNAUTHORIZED);
-  });
-
   it('returns the same application and key for a retried callback whose key was consumed', async () => {
     const createResponse = await client
       .post(`/api/v1/namespaces/${client.namespace.id}/applications/wechat_bot`)
@@ -214,7 +196,6 @@ describe('Bound callback retry (e2e)', () => {
 
     const first = await client
       .post('/internal/api/v1/applications/wechat_bot/callback')
-      .set('X-Internal-Token', INTERNAL_TOKEN)
       .send(callbackBody)
       .expect(201);
     const apiKeyId = first.body.api_key.id;
@@ -225,7 +206,6 @@ describe('Bound callback retry (e2e)', () => {
     // consumed key: the backend must answer idempotently instead of 400.
     const second = await client
       .post('/internal/api/v1/applications/wechat_bot/callback')
-      .set('X-Internal-Token', INTERNAL_TOKEN)
       .send(callbackBody)
       .expect(201);
 
@@ -245,7 +225,6 @@ describe('Bound callback retry (e2e)', () => {
     // A different session can never claim the consumed key.
     await client
       .post('/internal/api/v1/applications/wechat_bot/callback')
-      .set('X-Internal-Token', INTERNAL_TOKEN)
       .send({ ...callbackBody, session_key: 'sess-other-e2e' })
       .expect(HttpStatus.BAD_REQUEST);
 
@@ -268,14 +247,12 @@ describe('Bound callback retry (e2e)', () => {
 
     const first = await client
       .post('/internal/api/v1/applications/wechat_bot/callback')
-      .set('X-Internal-Token', INTERNAL_TOKEN)
       .send(callbackBody)
       .expect(201);
 
     // The session key alone must not hand the current key to another account.
     await client
       .post('/internal/api/v1/applications/wechat_bot/callback')
-      .set('X-Internal-Token', INTERNAL_TOKEN)
       .send({ ...callbackBody, account_id: 'acct-other-e2e' })
       .expect(HttpStatus.BAD_REQUEST);
 

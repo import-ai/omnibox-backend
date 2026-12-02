@@ -13,7 +13,6 @@ import { WechatBot } from './apps/wechat-bot';
 import { WechatClaw } from './apps/wechat-claw';
 import { WechatOaBot } from './apps/wechat-oa-bot';
 import { InternalApplicationsController } from './internal.applications.controller';
-import { InternalTokenGuard } from './internal-token.guard';
 
 @Module({
   providers: [
@@ -23,7 +22,6 @@ import { InternalTokenGuard } from './internal-token.guard';
     WechatClaw,
     WechatOaBot,
     TelegramBot,
-    InternalTokenGuard,
   ],
   controllers: [ApplicationsController, InternalApplicationsController],
   exports: [ApplicationsService],

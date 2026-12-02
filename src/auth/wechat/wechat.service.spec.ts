@@ -116,4 +116,21 @@ describe('WechatService new-user registration namespace', () => {
       registrationNamespaceId: 'ns-1',
     });
   });
+
+  it('does not record a namespace for an existing user', async () => {
+    const { service, manager, userService } = build();
+    userService.findByLoginId.mockResolvedValue({
+      id: 'user-old',
+      username: 'old',
+    });
+    jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValueOnce(wechatOAuthResponses()[0])
+      .mockResolvedValueOnce(wechatOAuthResponses()[1]);
+
+    await expect(
+      service.handleCallback('code-1', 'state-1', '', 'zh'),
+    ).resolves.toMatchObject({ id: 'user-old' });
+    expect(manager.update).not.toHaveBeenCalled();
+  });
 });

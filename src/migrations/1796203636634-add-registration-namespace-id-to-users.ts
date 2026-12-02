@@ -11,7 +11,7 @@ export class AddRegistrationNamespaceIdToUsers1796203636634 implements Migration
       'users',
       new TableColumn({
         name: 'registration_namespace_id',
-        type: 'uuid',
+        type: 'varchar',
         isNullable: true,
       }),
     );

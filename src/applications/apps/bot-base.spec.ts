@@ -108,13 +108,82 @@ describe('BotBase.callback', () => {
     );
   });
 
+  it('returns the bound application for a retried callback matched by primary_key', async () => {
+    queryBuilder.getOne.mockResolvedValueOnce(null).mockResolvedValueOnce(
+      boundEntity({
+        attrs: { session_key: 'bind-A', primary_key: 'openid-1' },
+      }),
+    );
+
+    const result = await createBot().callback({
+      key: '123456',
+      session_key: 'bind-A',
+      primary_key: 'openid-1',
+    });
+
+    expect(result.application.id).toBe('app-1');
+    expect(apiKeyService.findOne).toHaveBeenCalledWith('api-key-id');
+  });
+
+  it('rejects a retried callback that identifies a different account', async () => {
+    queryBuilder.getOne.mockResolvedValueOnce(null).mockResolvedValueOnce(
+      boundEntity({
+        attrs: {
+          session_key: 'bind-A',
+          primary_key: 'openid-1',
+          account_id: 'acct',
+        },
+      }),
+    );
+
+    await expect(
+      createBot().callback({
+        key: '123456',
+        session_key: 'bind-A',
+        primary_key: 'openid-1',
+        account_id: 'other',
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_VERIFY_CODE' });
+    expect(apiKeyService.findOne).not.toHaveBeenCalled();
+  });
+
+  it('rejects a retried callback with no identity field', async () => {
+    queryBuilder.getOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(boundEntity());
+
+    await expect(
+      createBot().callback({ key: '123456', session_key: 'bind-A' }),
+    ).rejects.toMatchObject({ code: 'INVALID_VERIFY_CODE' });
+    expect(apiKeyService.findOne).not.toHaveBeenCalled();
+  });
+
+  it('rejects a retried callback when the stored attrs have no identity field', async () => {
+    queryBuilder.getOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(boundEntity({ attrs: { session_key: 'bind-A' } }));
+
+    await expect(
+      createBot().callback({
+        key: '123456',
+        session_key: 'bind-A',
+        account_id: 'acct',
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_VERIFY_CODE' });
+    expect(apiKeyService.findOne).not.toHaveBeenCalled();
+  });
+
   it('keeps the rejection when the session-matched application is not bound', async () => {
     queryBuilder.getOne
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(boundEntity({ apiKeyId: null }));
 
     await expect(
-      createBot().callback({ key: '123456', session_key: 'bind-A' }),
+      createBot().callback({
+        key: '123456',
+        session_key: 'bind-A',
+        account_id: 'acct',
+      }),
     ).rejects.toMatchObject({ code: 'INVALID_VERIFY_CODE' });
     expect(apiKeyService.findOne).not.toHaveBeenCalled();
   });

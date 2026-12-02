@@ -1,4 +1,4 @@
-import { TestClient } from 'test/test-client';
+import { INTERNAL_TOKEN, TestClient } from 'test/test-client';
 
 import { APIKeyPermissionTarget, APIKeyPermissionType } from './api-key.entity';
 
@@ -300,6 +300,7 @@ describe('APIKeyController (e2e)', () => {
     const key: string = wechatBotCreateResponse.body.attrs.key;
     const wechatBotCallbackResponse = await client
       .post('/internal/api/v1/applications/wechat_bot/callback')
+      .set('X-Internal-Token', INTERNAL_TOKEN)
       .send({
         key,
         wechat_user_id: 'wechat-user-123',

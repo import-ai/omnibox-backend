@@ -3707,8 +3707,41 @@ export class StreamService implements OnModuleDestroy {
     }
     // Only a reject driven to terminal done proves the approval is no longer
     // pending; the swallowed errors above only prove it may still be open.
-    if (confirmed && error.code === 'PENDING_INTERRUPT')
+    if (!confirmed) return;
+    if (error.code === 'PENDING_INTERRUPT') {
       await this.recordEndedApproval(job, id);
+      return;
+    }
+    if (error.code !== 'DECISION_NOT_APPLIED') return;
+    // A replayed decision names the decision message; the approval it ends is
+    // its parent. Record only a verified approval, never the decision itself.
+    const parentId = approval?.parentId;
+    let parent: Message | null = null;
+    try {
+      parent = parentId
+        ? await this.messagesService.findOneInConversation(
+            parentId,
+            conversationId,
+            userId,
+          )
+        : null;
+    } catch {
+      parent = null;
+    }
+    if (
+      !parentId ||
+      parent?.message?.role !== OpenAIMessageRole.ASSISTANT ||
+      !parent.attrs?.tool_call?.interrupts?.length
+    ) {
+      this.logger.warn({
+        message: 'Ended approval not recorded',
+        request_id: job.body.client_request_id,
+        conversation_id: conversationId,
+        ended_approval_id: parentId,
+      });
+      return;
+    }
+    await this.recordEndedApproval(job, parentId);
   }
 
   private async recordEndedApproval(

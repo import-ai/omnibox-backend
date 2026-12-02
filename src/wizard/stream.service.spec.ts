@@ -5605,32 +5605,108 @@ describe('conversation submission admission', () => {
       expect(record).not.toHaveBeenCalled();
     });
 
-    it('records nothing for a replayed DECISION_NOT_APPLIED decision', async () => {
-      const { service, record, start } = rejectionService({
-        attrs: {
-          edition: 'pro',
-          tool_call: { decisions: [{ type: 'reject', end_turn: true }] },
-        },
+    function replayService(
+      decision: Record<string, unknown>,
+      parent?: Record<string, unknown>,
+    ) {
+      const findOne = jest.fn().mockResolvedValueOnce(decision);
+      if (parent !== undefined) findOne.mockResolvedValueOnce(parent);
+      const service = createService({
+        messagesService: { findOneInConversation: findOne },
       });
+      const record = jest
+        .spyOn(service as any, 'recordEndedApproval')
+        .mockResolvedValue(undefined);
+      const start = jest.spyOn(service as any, 'openUserAgentStream');
+      return { service, record, start, findOne };
+    }
+
+    const replayError = () =>
+      new AppException('Decision not applied', 'DECISION_NOT_APPLIED', 409, {
+        message_id: 'decision-1',
+        interrupt_count: 1,
+      });
+    const rejectDecision = {
+      parentId: 'approval-a',
+      attrs: {
+        edition: 'pro',
+        tool_call: { decisions: [{ type: 'reject', end_turn: true }] },
+      },
+    };
+    const approvalParent = {
+      id: 'approval-a',
+      message: { role: OpenAIMessageRole.ASSISTANT },
+      attrs: { tool_call: { interrupts: [{ name: 'edit_resource' }] } },
+    };
+
+    it('records the parent approval when a replayed decision reaches done', async () => {
+      const { service, record, start, findOne } = replayService(
+        rejectDecision,
+        approvalParent,
+      );
       start.mockResolvedValue(of({ data: '{"response_type":"done"}' }));
 
       await expect(
-        (service as any).rejectQueuedApproval(
-          approvalJob,
-          new AppException(
-            'Decision not applied',
-            'DECISION_NOT_APPLIED',
-            409,
-            {
-              message_id: 'decision',
-              interrupt_count: 1,
-            },
-          ),
-        ),
+        (service as any).rejectQueuedApproval(approvalJob, replayError()),
       ).resolves.toBeUndefined();
+
       expect(start).toHaveBeenCalledTimes(1);
+      expect(record).toHaveBeenCalledTimes(1);
+      expect(record).toHaveBeenCalledWith(approvalJob, 'approval-a');
+      expect(record).not.toHaveBeenCalledWith(approvalJob, 'decision-1');
+      expect(findOne).toHaveBeenCalledWith('approval-a', 'c', 'u');
+    });
+
+    it('records nothing when the replayed decision ends in an error', async () => {
+      const { service, record, start } = replayService(
+        rejectDecision,
+        approvalParent,
+      );
+      start.mockResolvedValue(
+        of({ data: '{"response_type":"error","message":"resume failed"}' }),
+      );
+
+      await expect(
+        (service as any).rejectQueuedApproval(approvalJob, replayError()),
+      ).rejects.toThrow('resume failed');
       expect(record).not.toHaveBeenCalled();
     });
+
+    it('records nothing when the replayed decision parent is missing', async () => {
+      const { service, record, start, findOne } = replayService(rejectDecision);
+      findOne.mockRejectedValueOnce(new Error('not found'));
+      start.mockResolvedValue(of({ data: '{"response_type":"done"}' }));
+
+      await expect(
+        (service as any).rejectQueuedApproval(approvalJob, replayError()),
+      ).resolves.toBeUndefined();
+      expect(record).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        'a user message',
+        { message: { role: OpenAIMessageRole.USER }, attrs: {} },
+      ],
+      [
+        'an assistant message without interrupts',
+        { message: { role: OpenAIMessageRole.ASSISTANT }, attrs: {} },
+      ],
+    ])(
+      'records nothing when the replayed decision parent is %s',
+      async (_name, parent) => {
+        const { service, record, start } = replayService(
+          rejectDecision,
+          parent,
+        );
+        start.mockResolvedValue(of({ data: '{"response_type":"done"}' }));
+
+        await expect(
+          (service as any).rejectQueuedApproval(approvalJob, replayError()),
+        ).resolves.toBeUndefined();
+        expect(record).not.toHaveBeenCalled();
+      },
+    );
 
     it('keeps the reject result when recording fails', async () => {
       const { service, start } = rejectionService();

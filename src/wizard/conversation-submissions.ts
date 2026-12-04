@@ -34,6 +34,8 @@ export function submissionFingerprint(body: ConversationSubmission['body']) {
   return createHash('sha256').update(submissionInput(body)).digest('hex');
 }
 
+const ENDED_APPROVALS = 'ended_approvals';
+
 // The sorted set schedules conversations. Each list keeps their accepted inputs in order.
 export class ConversationSubmissions {
   constructor(
@@ -105,6 +107,31 @@ export class ConversationSubmissions {
   async receipt(key: string, id: string): Promise<SubmissionReceipt | null> {
     const value = await this.redis.hGet(key + ':' + id, 'receipt');
     return value ? JSON.parse(value) : null;
+  }
+
+  // The TTL is left to the completion step so a long retry cannot expire the
+  // record the bot still polls for these ids.
+  async recordEndedApproval(key: string, id: string, approvalId: string) {
+    const ended = await this.endedApprovals(key, id);
+    if (ended.includes(approvalId)) return;
+    await this.redis.hSet(
+      key + ':' + id,
+      ENDED_APPROVALS,
+      JSON.stringify([...ended, approvalId]),
+    );
+  }
+
+  async endedApprovals(key: string, id: string): Promise<string[]> {
+    const value = await this.redis.hGet(key + ':' + id, ENDED_APPROVALS);
+    if (!value) return [];
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (!Array.isArray(parsed)) return [];
+      if (!parsed.every((item) => typeof item === 'string')) return [];
+      return parsed;
+    } catch {
+      return [];
+    }
   }
 
   async due() {

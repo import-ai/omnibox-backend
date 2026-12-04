@@ -5546,6 +5546,295 @@ describe('conversation submission admission', () => {
     });
   });
 
+  describe('ended approval reporting', () => {
+    const approvalJob = {
+      userId: 'u',
+      namespaceId: 'n',
+      conversationId: 'c',
+      body: {
+        query: 'Continue',
+        tools: [],
+        client_request_id: requestId,
+      },
+    };
+    const pendingInterrupt = () =>
+      new AppException('Approval pending', 'PENDING_INTERRUPT', 409, {
+        message_id: 'approval',
+        interrupt_count: 2,
+      });
+
+    function rejectionService(
+      approval: { attrs: Record<string, unknown> } = {
+        attrs: { edition: 'pro' },
+      },
+    ) {
+      const service = createService({
+        messagesService: {
+          findOneInConversation: jest
+            .fn()
+            .mockResolvedValueOnce(approval)
+            .mockResolvedValueOnce({ attrs: { edition: 'pro' } }),
+        },
+      });
+      const record = jest
+        .spyOn(service as any, 'recordEndedApproval')
+        .mockResolvedValue(undefined);
+      const start = jest.spyOn(service as any, 'openUserAgentStream');
+      return { service, record, start };
+    }
+
+    it('records the rejected approval after its reject reaches terminal done', async () => {
+      const { service, record, start } = rejectionService();
+      start.mockResolvedValue(of({ data: '{"response_type":"done"}' }));
+
+      await expect(
+        (service as any).rejectQueuedApproval(approvalJob, pendingInterrupt()),
+      ).resolves.toBeUndefined();
+
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(record).toHaveBeenCalledWith(approvalJob, 'approval');
+    });
+
+    it('records nothing when the reject stream ends in an error', async () => {
+      const { service, record, start } = rejectionService();
+      start.mockResolvedValue(
+        of({ data: '{"response_type":"error","message":"reject failed"}' }),
+      );
+
+      await expect(
+        (service as any).rejectQueuedApproval(approvalJob, pendingInterrupt()),
+      ).rejects.toThrow('reject failed');
+      expect(record).not.toHaveBeenCalled();
+    });
+
+    it.each(['INTERRUPT_ALREADY_DECIDED', 'CONVERSATION_BUSY'])(
+      'records nothing when the resume is refused as %s',
+      async (code) => {
+        const { service, record, start } = rejectionService();
+        start.mockRejectedValue(new AppException('refused', code, 409));
+
+        await expect(
+          (service as any).rejectQueuedApproval(
+            approvalJob,
+            pendingInterrupt(),
+          ),
+        ).resolves.toBeUndefined();
+        expect(record).not.toHaveBeenCalled();
+      },
+    );
+
+    it('rethrows unexpected failures without recording', async () => {
+      const { service, record, start } = rejectionService();
+      start.mockRejectedValue(new AppException('broken', 'WIZARD_ERROR', 500));
+
+      await expect(
+        (service as any).rejectQueuedApproval(approvalJob, pendingInterrupt()),
+      ).rejects.toMatchObject({ code: 'WIZARD_ERROR' });
+      expect(record).not.toHaveBeenCalled();
+    });
+
+    function replayService(
+      decision: Record<string, unknown>,
+      parent?: Record<string, unknown>,
+    ) {
+      const findOne = jest.fn().mockResolvedValueOnce(decision);
+      if (parent !== undefined) findOne.mockResolvedValueOnce(parent);
+      const service = createService({
+        messagesService: { findOneInConversation: findOne },
+      });
+      const record = jest
+        .spyOn(service as any, 'recordEndedApproval')
+        .mockResolvedValue(undefined);
+      const start = jest.spyOn(service as any, 'openUserAgentStream');
+      return { service, record, start, findOne };
+    }
+
+    const replayError = () =>
+      new AppException('Decision not applied', 'DECISION_NOT_APPLIED', 409, {
+        message_id: 'decision-1',
+        interrupt_count: 1,
+      });
+    const rejectDecision = {
+      parentId: 'approval-a',
+      attrs: {
+        edition: 'pro',
+        tool_call: { decisions: [{ type: 'reject', end_turn: true }] },
+      },
+    };
+    const approvalParent = {
+      id: 'approval-a',
+      message: { role: OpenAIMessageRole.ASSISTANT },
+      attrs: { tool_call: { interrupts: [{ name: 'edit_resource' }] } },
+    };
+
+    it('records the parent approval when a replayed decision reaches done', async () => {
+      const { service, record, start, findOne } = replayService(
+        rejectDecision,
+        approvalParent,
+      );
+      start.mockResolvedValue(of({ data: '{"response_type":"done"}' }));
+
+      await expect(
+        (service as any).rejectQueuedApproval(approvalJob, replayError()),
+      ).resolves.toBeUndefined();
+
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(record).toHaveBeenCalledTimes(1);
+      expect(record).toHaveBeenCalledWith(approvalJob, 'approval-a');
+      expect(record).not.toHaveBeenCalledWith(approvalJob, 'decision-1');
+      expect(findOne).toHaveBeenCalledWith('approval-a', 'c', 'u');
+      // The parent is verified before the replay starts.
+      expect(findOne.mock.invocationCallOrder[1]).toBeLessThan(
+        start.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('records nothing when the replayed decision ends in an error', async () => {
+      const { service, record, start } = replayService(
+        rejectDecision,
+        approvalParent,
+      );
+      start.mockResolvedValue(
+        of({ data: '{"response_type":"error","message":"resume failed"}' }),
+      );
+
+      await expect(
+        (service as any).rejectQueuedApproval(approvalJob, replayError()),
+      ).rejects.toThrow('resume failed');
+      expect(record).not.toHaveBeenCalled();
+    });
+
+    it('retries before replaying when the parent lookup fails', async () => {
+      const { service, record, start, findOne } = replayService(rejectDecision);
+      findOne.mockRejectedValueOnce(new Error('database unavailable'));
+      start.mockResolvedValue(of({ data: '{"response_type":"done"}' }));
+
+      await expect(
+        (service as any).rejectQueuedApproval(approvalJob, replayError()),
+      ).rejects.toThrow('database unavailable');
+      // The decision is still unapplied: the queue retry re-enters this path.
+      expect(start).not.toHaveBeenCalled();
+      expect(record).not.toHaveBeenCalled();
+    });
+
+    it('replays without recording when the parent is null', async () => {
+      const { service, record, start } = replayService(rejectDecision);
+      start.mockResolvedValue(of({ data: '{"response_type":"done"}' }));
+
+      await expect(
+        (service as any).rejectQueuedApproval(approvalJob, replayError()),
+      ).resolves.toBeUndefined();
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(record).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        'a user message',
+        { message: { role: OpenAIMessageRole.USER }, attrs: {} },
+      ],
+      [
+        'an assistant message without interrupts',
+        { message: { role: OpenAIMessageRole.ASSISTANT }, attrs: {} },
+      ],
+    ])(
+      'replays without recording when the parent is %s',
+      async (_name, parent) => {
+        const { service, record, start } = replayService(
+          rejectDecision,
+          parent,
+        );
+        start.mockResolvedValue(of({ data: '{"response_type":"done"}' }));
+
+        await expect(
+          (service as any).rejectQueuedApproval(approvalJob, replayError()),
+        ).resolves.toBeUndefined();
+        expect(start).toHaveBeenCalledTimes(1);
+        expect(record).not.toHaveBeenCalled();
+      },
+    );
+
+    it('keeps the reject result when recording fails', async () => {
+      const { service, start } = rejectionService();
+      start.mockResolvedValue(of({ data: '{"response_type":"done"}' }));
+      jest
+        .spyOn(service as any, 'submissionQueue')
+        .mockRejectedValue(new Error('Redis down'));
+
+      await expect(
+        (service as any).rejectQueuedApproval(approvalJob, pendingInterrupt()),
+      ).resolves.toBeUndefined();
+    });
+
+    it('stores the id on the submission record of the job scope', async () => {
+      const service = createService({
+        messagesService: {
+          findOneInConversation: jest
+            .fn()
+            .mockResolvedValueOnce({ attrs: { turn_id: 'original' } })
+            .mockResolvedValueOnce({ attrs: { edition: 'pro' } }),
+        },
+      });
+      jest
+        .spyOn(service as any, 'openUserAgentStream')
+        .mockResolvedValue(of({ data: '{"response_type":"done"}' }));
+      const store = {
+        hGet: jest.fn().mockResolvedValue(null),
+        hSet: jest.fn().mockResolvedValue(1),
+      };
+      const queue = new ConversationSubmissions(store as any, 'submissions');
+      jest.spyOn(service as any, 'submissionQueue').mockResolvedValue(queue);
+
+      await (service as any).rejectQueuedApproval(
+        approvalJob,
+        pendingInterrupt(),
+      );
+
+      const key = queue.key(getStreamKey('n', 'c', 'u'));
+      expect(store.hGet).toHaveBeenCalledWith(
+        key + ':' + requestId,
+        'ended_approvals',
+      );
+      expect(store.hSet).toHaveBeenCalledWith(
+        key + ':' + requestId,
+        'ended_approvals',
+        JSON.stringify(['approval']),
+      );
+    });
+
+    it('reads ended approvals for a submission and treats failures as empty', async () => {
+      const service = createService({});
+      const store = {
+        hGet: jest
+          .fn()
+          .mockResolvedValueOnce(JSON.stringify(['approval']))
+          .mockRejectedValueOnce(new Error('Redis down')),
+      };
+      const queue = new ConversationSubmissions(store as any, 'submissions');
+      const queueSpy = jest
+        .spyOn(service as any, 'submissionQueue')
+        .mockResolvedValue(queue);
+
+      await expect(
+        service.submissionEndedApprovals('n', 'c', 'u', requestId),
+      ).resolves.toEqual(['approval']);
+      await expect(
+        service.submissionEndedApprovals('n', 'c', 'u', requestId),
+      ).resolves.toEqual([]);
+      await expect(
+        service.submissionEndedApprovals('n', 'c', 'u', undefined),
+      ).resolves.toEqual([]);
+      expect(store.hGet).toHaveBeenCalledWith(
+        queue.key(getStreamKey('n', 'c', 'u')) + ':' + requestId,
+        'ended_approvals',
+      );
+      queueSpy.mockResolvedValue(undefined);
+      await expect(
+        service.submissionEndedApprovals('n', 'c', 'u', requestId),
+      ).resolves.toEqual([]);
+    });
+  });
+
   it.each(['reject', 'approve'])(
     'only resumes a rejected end-turn decision after an interrupted resume (%s)',
     async (type) => {
@@ -7726,5 +8015,67 @@ describe('conversation lock active-stream bypass', () => {
         Date.now() - 1,
       ),
     ).rejects.toMatchObject({ code: 'CONVERSATION_BUSY' });
+  });
+});
+
+describe('StreamService approval state', () => {
+  function createApprovalStateService() {
+    const findOne = jest.fn();
+    const hasChildren = jest.fn();
+    const service = createService({
+      messagesService: { findOneInConversation: findOne, hasChildren },
+    });
+    return { service, findOne, hasChildren };
+  }
+
+  const approval = {
+    id: 'approval-1',
+    message: { role: OpenAIMessageRole.ASSISTANT },
+    attrs: { tool_call: { interrupts: [{ name: 'edit_resource' }] } },
+  };
+
+  for (const [state, decided] of [
+    ['open', false],
+    ['closed', true],
+  ] as const) {
+    it(`reports an interrupted approval with children=${decided} as ${state}`, async () => {
+      const { service, findOne, hasChildren } = createApprovalStateService();
+      findOne.mockResolvedValue(approval);
+      hasChildren.mockResolvedValue(decided);
+
+      await expect(service.approvalState('u', 'c', 'approval-1')).resolves.toBe(
+        state,
+      );
+      expect(findOne).toHaveBeenCalledWith('approval-1', 'c', 'u');
+      expect(hasChildren).toHaveBeenCalledWith('approval-1', 'c');
+    });
+  }
+
+  it.each([
+    ['a missing message', null],
+    [
+      'a user message',
+      {
+        id: 'message-1',
+        message: { role: OpenAIMessageRole.USER },
+        attrs: { tool_call: { interrupts: [{ name: 'edit_resource' }] } },
+      },
+    ],
+    [
+      'an assistant message without interrupts',
+      {
+        id: 'message-1',
+        message: { role: OpenAIMessageRole.ASSISTANT },
+        attrs: {},
+      },
+    ],
+  ])('reports %s as unknown', async (_name, message) => {
+    const { service, findOne, hasChildren } = createApprovalStateService();
+    findOne.mockResolvedValue(message);
+
+    await expect(service.approvalState('u', 'c', 'message-1')).resolves.toBe(
+      'unknown',
+    );
+    expect(hasChildren).not.toHaveBeenCalled();
   });
 });

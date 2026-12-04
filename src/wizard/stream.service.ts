@@ -3534,6 +3534,54 @@ export class StreamService implements OnModuleDestroy {
     return receipt;
   }
 
+  // Approvals this submission's delivery already drove to a terminal reject:
+  // bots clear their matching pending pointer and nothing is waiting on them.
+  async submissionEndedApprovals(
+    namespaceId: string,
+    conversationId: string,
+    userId: string,
+    id?: string,
+  ): Promise<string[]> {
+    if (!id) return [];
+    try {
+      const queue = await this.submissionQueue();
+      if (!queue) return [];
+      return await queue.endedApprovals(
+        queue.key(getStreamKey(namespaceId, conversationId, userId)),
+        id,
+      );
+    } catch (error) {
+      this.logger.warn({ message: 'Ended approvals unavailable', error });
+      return [];
+    }
+  }
+
+  // Durable liveness of one approval, for a bot whose ended record was lost:
+  // an interrupted assistant is pending until it has a child (decision or a
+  // later turn), the same predicates the stream admission uses.
+  async approvalState(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<'open' | 'closed' | 'unknown'> {
+    const message = await this.messagesService.findOneInConversation(
+      messageId,
+      conversationId,
+      userId,
+    );
+    if (
+      !message ||
+      message.message.role !== OpenAIMessageRole.ASSISTANT ||
+      !message.attrs?.tool_call?.interrupts?.length
+    )
+      return 'unknown';
+    const decided = await this.messagesService.hasChildren(
+      message.id,
+      conversationId,
+    );
+    return decided ? 'closed' : 'open';
+  }
+
   @Interval(1500)
   async drainConversationSubmissions() {
     const queue = await this.submissionQueue();
@@ -3635,6 +3683,27 @@ export class StreamService implements OnModuleDestroy {
     const settings = (original?.attrs ?? approval?.attrs) as
       | Pick<AgentRequestDto, 'edition' | 'level' | 'enable_thinking'>
       | undefined;
+    // A replayed decision names the decision message; the approval it ends is
+    // its parent. Resolve the parent before replaying: a transient lookup
+    // failure must retry the whole delivery while the decision is still
+    // unapplied, instead of losing the record after the replay reached done.
+    let replayedApprovalId: string | null = null;
+    if (error.code === 'DECISION_NOT_APPLIED') {
+      const parentId = approval?.parentId;
+      if (parentId) {
+        const parent = await this.messagesService.findOneInConversation(
+          parentId,
+          conversationId,
+          userId,
+        );
+        replayedApprovalId =
+          parent?.message?.role === OpenAIMessageRole.ASSISTANT &&
+          parent.attrs?.tool_call?.interrupts?.length
+            ? parentId
+            : null;
+      }
+    }
+    let confirmed = false;
     try {
       const stream = await this.openUserAgentStream(
         userId,
@@ -3673,6 +3742,7 @@ export class StreamService implements OnModuleDestroy {
         ),
       );
       if (terminal.response_type === 'error') throw new Error(terminal.message);
+      confirmed = true;
     } catch (failure) {
       if (
         !(
@@ -3683,6 +3753,66 @@ export class StreamService implements OnModuleDestroy {
         )
       )
         throw failure;
+    }
+    // Only a reject driven to terminal done proves the approval is no longer
+    // pending; the swallowed errors above only prove it may still be open.
+    if (!confirmed) return;
+    if (error.code === 'PENDING_INTERRUPT') {
+      await this.recordEndedApproval(job, id);
+      return;
+    }
+    if (error.code !== 'DECISION_NOT_APPLIED') return;
+    // A structural miss (no parent, or not an approval) still let the replay
+    // unblock the conversation; the record is skipped, never guessed.
+    if (!replayedApprovalId) {
+      this.logger.warn({
+        message: 'Ended approval not recorded',
+        request_id: job.body.client_request_id,
+        conversation_id: conversationId,
+        ended_approval_id: approval?.parentId,
+      });
+      return;
+    }
+    await this.recordEndedApproval(job, replayedApprovalId);
+  }
+
+  private async recordEndedApproval(
+    job: ConversationSubmission,
+    approvalId: string,
+  ) {
+    const requestId = job.body.client_request_id;
+    const details = {
+      request_id: requestId,
+      conversation_id: job.conversationId,
+      ended_approval_id: approvalId,
+    };
+    if (!requestId) {
+      this.logger.warn({ message: 'Ended approval not recorded', ...details });
+      return;
+    }
+    try {
+      const queue = await this.submissionQueue();
+      if (!queue) {
+        this.logger.warn({
+          message: 'Ended approval not recorded',
+          ...details,
+        });
+        return;
+      }
+      await queue.recordEndedApproval(
+        queue.key(
+          getStreamKey(job.namespaceId, job.conversationId, job.userId),
+        ),
+        requestId,
+        approvalId,
+      );
+      this.logger.log({ message: 'Ended approval recorded', ...details });
+    } catch (error) {
+      this.logger.warn({
+        message: 'Ended approval not recorded',
+        ...details,
+        error,
+      });
     }
   }
 

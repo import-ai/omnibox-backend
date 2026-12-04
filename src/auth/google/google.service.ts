@@ -6,6 +6,7 @@ import { SocialService } from 'omniboxd/auth/social.service';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { NamespacesService } from 'omniboxd/namespaces/namespaces.service';
 import { CreateUserBindingDto } from 'omniboxd/user/dto/create-user-binding.dto';
+import { User } from 'omniboxd/user/entities/user.entity';
 import { UserService } from 'omniboxd/user/user.service';
 import { fetchWithRetry } from 'omniboxd/utils/fetch-with-retry';
 import { transaction } from 'omniboxd/utils/transaction-utils';
@@ -310,12 +311,15 @@ export class GoogleService {
         manager,
       );
 
-      await this.namespaceService.createUserNamespace(
+      const namespace = await this.namespaceService.createUserNamespace(
         googleUser.id,
         googleUser.username,
         tx,
         lang,
       );
+      await manager.update(User, googleUser.id, {
+        registrationNamespaceId: namespace.id,
+      });
 
       const returnValue = {
         id: googleUser.id,
@@ -551,12 +555,15 @@ export class GoogleService {
         manager,
       );
 
-      await this.namespaceService.createUserNamespace(
+      const namespace = await this.namespaceService.createUserNamespace(
         googleUser.id,
         googleUser.username,
         tx,
         lang,
       );
+      await manager.update(User, googleUser.id, {
+        registrationNamespaceId: namespace.id,
+      });
 
       return {
         id: googleUser.id,

@@ -29,6 +29,7 @@ import {
   APIKeyPermissionTarget,
   APIKeyPermissionType,
 } from 'omniboxd/api-key/api-key.entity';
+import { ApplicationsService } from 'omniboxd/applications/applications.service';
 import { APIKey, APIKeyAuth } from 'omniboxd/auth/decorators';
 import { UserId } from 'omniboxd/decorators/user-id.decorator';
 import { OpenAddResourceTagRequestDto } from 'omniboxd/namespace-resources/dto/open-add-resource-tag-request.dto';
@@ -41,12 +42,16 @@ import { ResourceDto } from 'omniboxd/namespace-resources/dto/resource.dto';
 import { OpenResourcesService } from 'omniboxd/namespace-resources/open-resources.service';
 import { CheckNamespaceReadonly } from 'omniboxd/namespaces/decorators/check-storage-quota.decorator';
 import { SkipOpenAPIQuota } from 'omniboxd/open-api/open-api-quota.decorator';
+import { ResourceType } from 'omniboxd/resources/entities/resource.entity';
 
 @ApiTags('Resources')
 @ApiSecurity('api-key')
 @Controller('open/api/v1/resources')
 export class OpenResourcesController {
-  constructor(private readonly openResourcesService: OpenResourcesService) {}
+  constructor(
+    private readonly openResourcesService: OpenResourcesService,
+    private readonly applicationsService: ApplicationsService,
+  ) {}
 
   private parseOptionalBoolean(value?: string): boolean {
     if (value === undefined) {
@@ -144,7 +149,7 @@ export class OpenResourcesController {
   @ApiOperation({
     summary: 'Create a resource',
     description:
-      'Creates a document or folder under the API key root resource. Documents require content; folders require name and must not include content. parent_id, when provided, must be inside the API key root scope.',
+      'Creates a document or folder under the API key root resource. Documents require content; folders require name and must not include content. parent_id, when provided, must be inside the API key root scope. Only chatbot integrations automatically tag documents from content.',
   })
   @ApiBody({
     description: 'Resource creation request with content and metadata',
@@ -171,11 +176,16 @@ export class OpenResourcesController {
     @UserId() userId: string,
     @Body() data: OpenCreateResourceRequestDto,
   ): Promise<{ id: string; name: string }> {
+    const allowContentTags =
+      (data.resourceType ?? ResourceType.DOC) === ResourceType.DOC &&
+      !data.skipParsingTagsFromContent &&
+      (await this.applicationsService.isBotApiKey(apiKey));
     return await this.openResourcesService.createResource(
       apiKey.namespaceId,
       apiKey.resourceScope ?? apiKey.attrs.root_resource_id,
       userId,
       data,
+      allowContentTags,
     );
   }
 

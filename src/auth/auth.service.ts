@@ -217,13 +217,16 @@ export class AuthService {
         manager,
       );
 
-      // Create user namespace
-      await this.namespaceService.createUserNamespace(
+      // Create user namespace and record it as the registration space.
+      const namespace = await this.namespaceService.createUserNamespace(
         user.id,
         user.username,
         tx,
         lang,
       );
+      await manager.update(User, user.id, {
+        registrationNamespaceId: namespace.id,
+      });
 
       return {
         id: user.id,
@@ -232,6 +235,7 @@ export class AuthService {
           sub: user.id,
           username: user.username,
         }),
+        namespace_id: namespace.id,
       };
     });
   }
@@ -334,13 +338,16 @@ export class AuthService {
           manager,
         );
 
-        // Create user namespace
-        await this.namespaceService.createUserNamespace(
+        // Create user namespace and record it as the registration space.
+        const namespace = await this.namespaceService.createUserNamespace(
           user.id,
           user.username,
           tx,
           lang,
         );
+        await manager.update(User, user.id, {
+          registrationNamespaceId: namespace.id,
+        });
 
         return {
           id: user.id,
@@ -349,6 +356,7 @@ export class AuthService {
             sub: user.id,
             username: user.username,
           }),
+          namespace_id: namespace.id,
         };
       });
     } catch (error) {
@@ -419,12 +427,15 @@ export class AuthService {
         },
         manager,
       );
-      await this.namespaceService.createUserNamespace(
+      const namespace = await this.namespaceService.createUserNamespace(
         user.id,
         user.username,
         tx,
         data.lang,
       );
+      await manager.update(User, user.id, {
+        registrationNamespaceId: namespace.id,
+      });
       if (payload.invitation) {
         await this.handleUserInvitation(user.id, payload.invitation, tx);
       }
@@ -434,6 +445,7 @@ export class AuthService {
           sub: user.id,
           username: user.username,
         }),
+        namespace_id: namespace.id,
       };
     });
   }
@@ -706,13 +718,16 @@ export class AuthService {
         manager,
       );
 
-      // Create user's personal namespace
-      await this.namespaceService.createUserNamespace(
+      // Create user's personal namespace and record it as the registration space.
+      const namespace = await this.namespaceService.createUserNamespace(
         user.id,
         user.username,
         tx,
         lang,
       );
+      await manager.update(User, user.id, {
+        registrationNamespaceId: namespace.id,
+      });
 
       // Add user to the invited namespace
       await this.handleUserInvitation(user.id, invitation, tx);

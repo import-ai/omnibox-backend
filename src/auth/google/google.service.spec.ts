@@ -172,4 +172,168 @@ describe('GoogleService', () => {
       AppException,
     );
   });
+
+  it('records the personal namespace on a new mobile sign-up', async () => {
+    const config = {
+      OBB_GOOGLE_IOS_CLIENT_ID: 'ios-client',
+      OBB_GOOGLE_ANDROID_CLIENT_ID: 'android-client',
+    };
+    const configService = {
+      get: jest.fn((key: string, fallback?: string) => config[key] ?? fallback),
+    } as unknown as ConfigService;
+    const jwtService = { sign: jest.fn().mockReturnValue('jwt-1') };
+    const userService = {
+      findByLoginId: jest.fn().mockResolvedValue(null),
+      findByEmail: jest.fn().mockResolvedValue(null),
+      createUserBinding: jest.fn().mockResolvedValue({
+        id: 'user-1',
+        username: 'alice',
+        email: 'alice@example.com',
+      }),
+    };
+    const namespaceService = {
+      createUserNamespace: jest.fn().mockResolvedValue({ id: 'ns-1' }),
+    };
+    const manager = { transaction: jest.fn(), update: jest.fn() };
+    manager.transaction.mockImplementation((callback) => callback(manager));
+    const dataSource = { manager };
+    const socialService = {
+      getValidUsername: jest.fn().mockResolvedValue('alice'),
+    };
+    const service = new GoogleService(
+      configService,
+      jwtService as never,
+      userService as never,
+      namespaceService as never,
+      dataSource as never,
+      { t: jest.fn() } as never,
+      socialService as never,
+    );
+    jest.mocked(fetchWithRetry).mockResolvedValue(
+      Response.json({
+        sub: 'google-sub',
+        email: 'alice@example.com',
+        email_verified: true,
+        aud: 'ios-client',
+      }),
+    );
+
+    await expect(
+      service.handleMobileCallback('id-token'),
+    ).resolves.toMatchObject({
+      id: 'user-1',
+      is_new_user: true,
+      access_token: 'jwt-1',
+    });
+    expect(namespaceService.createUserNamespace).toHaveBeenCalledTimes(1);
+    expect(manager.update).toHaveBeenCalledWith(expect.anything(), 'user-1', {
+      registrationNamespaceId: 'ns-1',
+    });
+  });
+
+  it('records the personal namespace on a new web sign-up', async () => {
+    const config = {
+      OBB_GOOGLE_CLIENT_ID: 'web-client',
+      OBB_GOOGLE_CLIENT_SECRET: 'web-secret',
+      OBB_GOOGLE_REDIRECT_URI: 'https://omnibox.pro/callback',
+      OBB_GOOGLE_IOS_CLIENT_ID: 'ios-client',
+      OBB_GOOGLE_ANDROID_CLIENT_ID: 'android-client',
+    };
+    const configService = {
+      get: jest.fn((key: string, fallback?: string) => config[key] ?? fallback),
+    } as unknown as ConfigService;
+    const jwtService = { sign: jest.fn().mockReturnValue('jwt-1') };
+    const userService = {
+      findByLoginId: jest.fn().mockResolvedValue(null),
+      findByEmail: jest.fn().mockResolvedValue(null),
+      createUserBinding: jest.fn().mockResolvedValue({
+        id: 'user-1',
+        username: 'alice',
+        email: 'alice@example.com',
+      }),
+    };
+    const namespaceService = {
+      createUserNamespace: jest.fn().mockResolvedValue({ id: 'ns-1' }),
+    };
+    const manager = { transaction: jest.fn(), update: jest.fn() };
+    manager.transaction.mockImplementation((callback) => callback(manager));
+    const socialService = {
+      getState: jest.fn().mockResolvedValue({
+        redirectUrl: 'https://omnibox.pro/callback',
+      }),
+      updateState: jest.fn().mockResolvedValue(undefined),
+      getValidUsername: jest.fn().mockResolvedValue('alice'),
+    };
+    const service = new GoogleService(
+      configService,
+      jwtService as never,
+      userService as never,
+      namespaceService as never,
+      { manager } as never,
+      { t: (key: string) => key } as never,
+      socialService as never,
+    );
+    jest
+      .mocked(fetchWithRetry)
+      .mockResolvedValueOnce(
+        Response.json({ id_token: 'id-token', access_token: 'access-token' }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ sub: 'google-sub', email: 'alice@example.com' }),
+      );
+
+    await expect(
+      service.handleCallback('code-1', 'state-1', '', 'zh'),
+    ).resolves.toMatchObject({ id: 'user-1' });
+    expect(manager.update).toHaveBeenCalledWith(expect.anything(), 'user-1', {
+      registrationNamespaceId: 'ns-1',
+    });
+  });
+
+  it('does not record a namespace for an existing web user', async () => {
+    const config = {
+      OBB_GOOGLE_CLIENT_ID: 'web-client',
+      OBB_GOOGLE_CLIENT_SECRET: 'web-secret',
+      OBB_GOOGLE_REDIRECT_URI: 'https://omnibox.pro/callback',
+    };
+    const configService = {
+      get: jest.fn((key: string, fallback?: string) => config[key] ?? fallback),
+    } as unknown as ConfigService;
+    const userService = {
+      findByLoginId: jest.fn().mockResolvedValue({
+        id: 'user-old',
+        username: 'old',
+      }),
+    };
+    const manager = { transaction: jest.fn(), update: jest.fn() };
+    manager.transaction.mockImplementation((callback) => callback(manager));
+    const socialService = {
+      getState: jest.fn().mockResolvedValue({
+        redirectUrl: 'https://omnibox.pro/callback',
+      }),
+      updateState: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new GoogleService(
+      configService,
+      { sign: jest.fn().mockReturnValue('jwt-1') } as never,
+      userService as never,
+      {} as never,
+      { manager } as never,
+      { t: (key: string) => key } as never,
+      socialService as never,
+    );
+    jest
+      .mocked(fetchWithRetry)
+      .mockResolvedValueOnce(
+        Response.json({ id_token: 'id-token', access_token: 'access-token' }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ sub: 'google-sub', email: 'alice@example.com' }),
+      );
+
+    await expect(
+      service.handleCallback('code-1', 'state-1', '', 'zh'),
+    ).resolves.toMatchObject({ id: 'user-old' });
+    expect(manager.update).not.toHaveBeenCalled();
+  });
 });

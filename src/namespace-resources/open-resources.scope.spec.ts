@@ -27,13 +27,15 @@ describe('Open API combined resource scope', () => {
     getResource: jest.fn(),
     listChildrenWithTotal: jest.fn(),
   };
+  const tags = { getOrCreateTagsByNames: jest.fn() };
+  const tasks = { emitExtractTagsTask: jest.fn() };
   const i18n = { t: (key: string) => key };
   const service = new OpenResourcesService(
     namespaceResources as never,
     resources as never,
     permissions as never,
-    {} as never,
-    {} as never,
+    tags as never,
+    tasks as never,
     i18n as never,
   );
 
@@ -129,6 +131,73 @@ describe('Open API combined resource scope', () => {
     );
     expect(namespaceResources.uploadFile.mock.calls[1][3]).toBe('shared');
   });
+
+  it('preserves literal hashtags and explicit tags without automatic tagging', async () => {
+    const content = 'A document with #literal';
+    tags.getOrCreateTagsByNames.mockResolvedValue(['explicit-id']);
+    namespaceResources.create.mockResolvedValue({
+      id: 'new',
+      name: 'Document',
+      content,
+      tagIds: ['explicit-id'],
+    });
+
+    await service.createResource('ns', scope, 'user', {
+      content,
+      tagNames: ['explicit'],
+    });
+
+    expect(tags.getOrCreateTagsByNames).toHaveBeenCalledTimes(1);
+    expect(tags.getOrCreateTagsByNames).toHaveBeenCalledWith('ns', [
+      'explicit',
+    ]);
+    expect(namespaceResources.create).toHaveBeenCalledWith(
+      'user',
+      'ns',
+      expect.objectContaining({ content, tag_ids: ['explicit-id'] }),
+    );
+    expect(tasks.emitExtractTagsTask).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      allowContentTags: false,
+      skipParsingTagsFromContent: false,
+      queues: false,
+    },
+    { allowContentTags: true, skipParsingTagsFromContent: true, queues: false },
+    { allowContentTags: true, skipParsingTagsFromContent: false, queues: true },
+  ])(
+    'queues async tags only when content tagging is enabled ($allowContentTags, $skipParsingTagsFromContent)',
+    async ({ allowContentTags, skipParsingTagsFromContent, queues }) => {
+      const content = 'A document without hashtags';
+      namespaceResources.create.mockResolvedValue({
+        id: 'new',
+        name: 'Document',
+        content,
+        tagIds: [],
+      });
+
+      await service.createResource(
+        'ns',
+        scope,
+        'user',
+        { content, skipParsingTagsFromContent },
+        allowContentTags,
+      );
+
+      if (queues) {
+        expect(tasks.emitExtractTagsTask).toHaveBeenCalledWith(
+          'user',
+          'new',
+          'ns',
+          content,
+        );
+      } else {
+        expect(tasks.emitExtractTagsTask).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it('strips client attrs.origin when creating through the open API', async () => {
     namespaceResources.create.mockResolvedValue({

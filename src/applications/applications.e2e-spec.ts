@@ -172,3 +172,94 @@ describe('ApplicationsController (e2e)', () => {
     });
   });
 });
+
+describe('Bound callback retry (e2e)', () => {
+  let client: TestClient;
+
+  beforeAll(async () => {
+    client = await TestClient.create();
+  });
+
+  afterAll(async () => {
+    await client.close();
+  });
+
+  it('returns the same application and key for a retried callback whose key was consumed', async () => {
+    const createResponse = await client
+      .post(`/api/v1/namespaces/${client.namespace.id}/applications/wechat_bot`)
+      .expect(201);
+    const callbackBody = {
+      key: createResponse.body.attrs.key,
+      session_key: 'sess-retry-e2e',
+      account_id: 'acct-e2e',
+    };
+
+    const first = await client
+      .post('/internal/api/v1/applications/wechat_bot/callback')
+      .send(callbackBody)
+      .expect(201);
+    const apiKeyId = first.body.api_key.id;
+    const apiKeyValue = first.body.api_key.value;
+    expect(first.body.application.attrs.key).toBeUndefined();
+
+    // The bot lost its KV write after the backend commit and retries with the
+    // consumed key: the backend must answer idempotently instead of 400.
+    const second = await client
+      .post('/internal/api/v1/applications/wechat_bot/callback')
+      .send(callbackBody)
+      .expect(201);
+
+    expect(second.body.application.id).toBe(first.body.application.id);
+    expect(second.body.application.api_key_id).toBe(apiKeyId);
+    expect(second.body.api_key.id).toBe(apiKeyId);
+    expect(second.body.api_key.value).toBe(apiKeyValue);
+
+    // No second key was created for the retry.
+    const filtered = await client
+      .get(
+        `/api/v1/namespaces/${client.namespace.id}/applications?api_key_id=${apiKeyId}`,
+      )
+      .expect(200);
+    expect(filtered.body).toHaveLength(1);
+
+    // A different session can never claim the consumed key.
+    await client
+      .post('/internal/api/v1/applications/wechat_bot/callback')
+      .send({ ...callbackBody, session_key: 'sess-other-e2e' })
+      .expect(HttpStatus.BAD_REQUEST);
+
+    await client
+      .delete(
+        `/api/v1/namespaces/${client.namespace.id}/applications/${first.body.application.id}`,
+      )
+      .expect(200);
+  });
+
+  it('rejects a consumed-key retry from a different account', async () => {
+    const createResponse = await client
+      .post(`/api/v1/namespaces/${client.namespace.id}/applications/wechat_bot`)
+      .expect(201);
+    const callbackBody = {
+      key: createResponse.body.attrs.key,
+      session_key: 'sess-account-e2e',
+      account_id: 'acct-e2e',
+    };
+
+    const first = await client
+      .post('/internal/api/v1/applications/wechat_bot/callback')
+      .send(callbackBody)
+      .expect(201);
+
+    // The session key alone must not hand the current key to another account.
+    await client
+      .post('/internal/api/v1/applications/wechat_bot/callback')
+      .send({ ...callbackBody, account_id: 'acct-other-e2e' })
+      .expect(HttpStatus.BAD_REQUEST);
+
+    await client
+      .delete(
+        `/api/v1/namespaces/${client.namespace.id}/applications/${first.body.application.id}`,
+      )
+      .expect(200);
+  });
+});

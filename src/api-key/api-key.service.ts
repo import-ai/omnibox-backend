@@ -19,7 +19,10 @@ import {
   APIKeyPermissionTarget,
   APIKeyPermissionType,
 } from 'omniboxd/api-key/api-key.entity';
-import { WECHAT_OA_APP_ID } from 'omniboxd/applications/app.constants';
+import {
+  UNBIND_NOTIFICATION_PATHS,
+  WECHAT_OA_APP_ID,
+} from 'omniboxd/applications/app.constants';
 import { Applications } from 'omniboxd/applications/applications.entity';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { CurrentInfoService } from 'omniboxd/namespaces/current-info.service';
@@ -27,12 +30,11 @@ import { NamespacesService } from 'omniboxd/namespaces/namespaces.service';
 import { PermissionsService } from 'omniboxd/permissions/permissions.service';
 import { ResourcePermission } from 'omniboxd/permissions/resource-permission.enum';
 import { getActiveTraceHeaders } from 'omniboxd/tracing/trace-headers';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 
 export interface DeleteAPIKeyOptions {
-  /** Notify bound applications (the WeChat official account) about the
-   * deletion. The bot's own unbind path turns this off: it replies to the
-   * user itself. */
+  /** Notify the assistants bound to this key about the deletion. The bot's
+   * own unbind path turns this off: it replies to the user itself. */
   notifyBoundApplications?: boolean;
 }
 
@@ -215,9 +217,9 @@ export class APIKeyService {
 
   async delete(id: string, options: DeleteAPIKeyOptions = {}): Promise<void> {
     // The assistant-management path soft-deletes the application row before
-    // this runs, so the bound official-account rows must include deleted ones.
+    // this runs, so the bound rows must include deleted ones.
     const boundApplications = await this.applicationsRepository.find({
-      where: { apiKeyId: id, appId: WECHAT_OA_APP_ID },
+      where: { apiKeyId: id },
       withDeleted: true,
     });
 
@@ -226,8 +228,13 @@ export class APIKeyService {
       apiKeyId: id,
     });
 
-    // Then delete the API key itself
-    const result = await this.apiKeyRepository.softDelete(id);
+    // Then delete the API key itself. The condition makes the delete the
+    // single winner when two requests race: only the request whose update
+    // changed a live row may notify the assistants.
+    const result = await this.apiKeyRepository.softDelete({
+      id,
+      deletedAt: IsNull(),
+    });
     if ((result.affected || 0) === 0) {
       const message = this.i18n.t('apikey.errors.apiKeyNotFound');
       throw new AppException(
@@ -238,26 +245,40 @@ export class APIKeyService {
     }
 
     if (options.notifyBoundApplications !== false) {
-      this.notifyWechatOaUnbound(boundApplications, id);
+      this.notifyUnboundApplications(boundApplications, id);
     }
   }
 
-  private notifyWechatOaUnbound(
+  private notifyUnboundApplications(
     applications: Applications[],
     apiKeyId: string,
   ): void {
-    const openids = [
-      ...new Set(
-        applications
-          .filter((application) => application.appId === WECHAT_OA_APP_ID)
-          .map((application) => application.attrs?.primary_key)
-          .filter(
-            (openid): openid is string =>
-              typeof openid === 'string' && openid.length > 0,
-          ),
-      ),
-    ];
-    if (openids.length === 0) {
+    const targets: { path: string; body: Record<string, string> }[] = [];
+    const seen = new Set<string>();
+    for (const application of applications) {
+      const path = UNBIND_NOTIFICATION_PATHS[application.appId];
+      if (!path) {
+        continue;
+      }
+      const primaryKey = application.attrs?.primary_key;
+      if (typeof primaryKey !== 'string' || primaryKey.length === 0) {
+        continue;
+      }
+      // One message per (assistant, identity) even if several rows share it.
+      const dedupeKey = `${application.appId}\u0000${primaryKey}`;
+      if (seen.has(dedupeKey)) {
+        continue;
+      }
+      seen.add(dedupeKey);
+      targets.push({
+        path,
+        body:
+          application.appId === WECHAT_OA_APP_ID
+            ? { openid: primaryKey, api_key_id: apiKeyId }
+            : { primary_key: primaryKey, api_key_id: apiKeyId },
+      });
+    }
+    if (targets.length === 0) {
       return;
     }
     const baseUrl = this.configService
@@ -265,31 +286,31 @@ export class APIKeyService {
       ?.replace(/\/+$/, '');
     if (!baseUrl) {
       this.logger.debug(
-        'OBBOT_BASE_URL is not configured; skipping the WeChat official account unbind notification',
+        'OBBOT_BASE_URL is not configured; skipping the assistant unbind notifications',
       );
       return;
     }
 
-    for (const openid of openids) {
-      void fetch(`${baseUrl}/api/v1/wechat_oa/unbound`, {
+    for (const { path, body } of targets) {
+      void fetch(`${baseUrl}${path}`, {
         method: 'POST',
         headers: {
           ...getActiveTraceHeaders(),
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ openid, api_key_id: apiKeyId }),
+        body: JSON.stringify(body),
         signal: AbortSignal.timeout(5000),
       })
         .then((response) => {
           if (!response.ok) {
             this.logger.warn(
-              `WeChat official account unbind notification failed: HTTP ${response.status}`,
+              `Assistant unbind notification failed: HTTP ${response.status}`,
             );
           }
         })
         .catch((error: unknown) => {
           this.logger.warn(
-            `WeChat official account unbind notification failed: ${
+            `Assistant unbind notification failed: ${
               error instanceof Error ? error.message : String(error)
             }`,
           );

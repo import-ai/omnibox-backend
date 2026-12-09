@@ -150,7 +150,79 @@ describe('AttributionReporter', () => {
     );
   });
 
-  it('does not cache user as skipped when core op post fails', async () => {
+  it('retries transient 5xx and network failures with the same trace_id and occurred_at', async () => {
+    const fetchSpy = jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValueOnce({ ok: false, status: 503 } as Response)
+      .mockRejectedValueOnce(new Error('network reset'))
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () => Promise.resolve({ eligible: false }),
+      } as Response);
+    const reporter = new AttributionReporter({
+      get: () => 'http://pro',
+    } as unknown as ConfigService);
+    jest
+      .spyOn(reporter as unknown as { delay: () => Promise<void> }, 'delay')
+      .mockResolvedValue(undefined);
+
+    const occurredAt = new Date('2026-12-09T01:00:00.000Z');
+    reporter.reportCoreOp('user-1', 'trace-retry', occurredAt);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    const expectedBody = JSON.stringify({
+      user_id: 'user-1',
+      trace_id: 'trace-retry',
+      occurred_at: occurredAt.toISOString(),
+    });
+    for (let i = 1; i <= 3; i += 1) {
+      expect(fetchSpy).toHaveBeenNthCalledWith(
+        i,
+        'http://pro/internal/api/v1/attribution/core-ops',
+        expect.objectContaining({ method: 'POST', body: expectedBody }),
+      );
+    }
+
+    // Because the 3rd attempt returned eligible: false, further calls skip HTTP.
+    reporter.reportCoreOp(
+      'user-1',
+      'trace-after',
+      new Date('2026-12-09T01:01:00.000Z'),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not retry non-retryable 4xx responses', async () => {
+    const addEvent = jest.fn();
+    const recordException = jest.fn();
+    jest.spyOn(trace, 'getActiveSpan').mockReturnValue({
+      addEvent,
+      recordException,
+    } as never);
+    const fetchSpy = jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValueOnce({ ok: false, status: 400 } as Response);
+    const reporter = new AttributionReporter({
+      get: () => 'http://pro',
+    } as unknown as ConfigService);
+
+    reporter.reportCoreOp(
+      'user-1',
+      'trace-400',
+      new Date('2026-12-09T01:00:00Z'),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(addEvent).toHaveBeenCalledWith(
+      'attribution.core_op.failed',
+      expect.objectContaining({ 'user.id': 'user-1' }),
+    );
+  });
+
+  it('does not cache user as skipped when all core op retries fail', async () => {
     const addEvent = jest.fn();
     const recordException = jest.fn();
     jest.spyOn(trace, 'getActiveSpan').mockReturnValue({
@@ -160,6 +232,9 @@ describe('AttributionReporter', () => {
     const fetchSpy = jest
       .spyOn(global, 'fetch')
       .mockResolvedValueOnce({ ok: false, status: 503 } as Response)
+      .mockResolvedValueOnce({ ok: false, status: 503 } as Response)
+      .mockResolvedValueOnce({ ok: false, status: 503 } as Response)
+      .mockResolvedValueOnce({ ok: false, status: 503 } as Response)
       .mockResolvedValueOnce({
         ok: true,
         json: () => Promise.resolve({ eligible: true }),
@@ -167,21 +242,24 @@ describe('AttributionReporter', () => {
     const reporter = new AttributionReporter({
       get: () => 'http://pro',
     } as unknown as ConfigService);
+    jest
+      .spyOn(reporter as unknown as { delay: () => Promise<void> }, 'delay')
+      .mockResolvedValue(undefined);
 
     reporter.reportCoreOp(
       'user-1',
       'trace-1',
       new Date('2026-12-09T01:00:00Z'),
     );
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 10));
     reporter.reportCoreOp(
       'user-1',
       'trace-2',
       new Date('2026-12-09T01:01:00Z'),
     );
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 10));
 
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSpy).toHaveBeenCalledTimes(5);
     expect(recordException).toHaveBeenCalled();
     expect(addEvent).toHaveBeenCalledWith(
       'attribution.core_op.failed',

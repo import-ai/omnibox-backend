@@ -14,6 +14,11 @@ export type CoreOpHandler = (
 ) => void | Promise<unknown>;
 
 const MAX_SKIPPED_CORE_OP_USERS = 50_000;
+const DEFAULT_CORE_OP_RETRY_DELAYS_MS = [200, 800, 2_000] as const;
+
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || status >= 500;
+}
 
 @Injectable()
 export class AttributionReporter {
@@ -93,37 +98,62 @@ export class AttributionReporter {
     userId: string,
     traceId: string,
     occurredAt: Date,
+    retryDelaysMs: readonly number[] = DEFAULT_CORE_OP_RETRY_DELAYS_MS,
   ): Promise<void> {
     if (!this.proUrl) return;
-    try {
-      const response = await fetch(
-        `${this.proUrl}/internal/api/v1/attribution/core-ops`,
-        {
-          method: 'POST',
-          headers: {
-            ...getActiveTraceHeaders(),
-            'content-type': 'application/json',
+    const payload = JSON.stringify({
+      user_id: userId,
+      trace_id: traceId,
+      occurred_at: occurredAt.toISOString(),
+    });
+    const traceHeaders = getActiveTraceHeaders();
+    const totalAttempts = retryDelaysMs.length + 1;
+
+    for (let attempt = 0; attempt < totalAttempts; attempt += 1) {
+      try {
+        const response = await fetch(
+          `${this.proUrl}/internal/api/v1/attribution/core-ops`,
+          {
+            method: 'POST',
+            headers: {
+              ...traceHeaders,
+              'content-type': 'application/json',
+            },
+            body: payload,
+            signal: AbortSignal.timeout(2_000),
           },
-          body: JSON.stringify({
-            user_id: userId,
-            trace_id: traceId,
-            occurred_at: occurredAt.toISOString(),
-          }),
-          signal: AbortSignal.timeout(2_000),
-        },
-      );
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
+        );
+        if (!response.ok) {
+          const error = new Error(`HTTP ${response.status}`);
+          if (
+            !isRetryableStatus(response.status) ||
+            attempt === totalAttempts - 1
+          ) {
+            this.recordCoreOpError(userId, error);
+            return;
+          }
+          await this.delay(retryDelaysMs[attempt]);
+          continue;
+        }
+        const body = (await response.json().catch(() => null)) as {
+          eligible?: boolean;
+        } | null;
+        if (body?.eligible === false) {
+          this.markCoreOpUserSkipped(userId);
+        }
+        return;
+      } catch (error) {
+        if (attempt === totalAttempts - 1) {
+          this.recordCoreOpError(userId, error);
+          return;
+        }
+        await this.delay(retryDelaysMs[attempt]);
       }
-      const body = (await response.json().catch(() => null)) as {
-        eligible?: boolean;
-      } | null;
-      if (body?.eligible === false) {
-        this.markCoreOpUserSkipped(userId);
-      }
-    } catch (error) {
-      this.recordCoreOpError(userId, error);
     }
+  }
+
+  private delay(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   private markCoreOpUserSkipped(userId: string): void {

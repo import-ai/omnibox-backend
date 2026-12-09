@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import {
   CallHandler,
   ExecutionContext,
@@ -5,8 +7,12 @@ import {
   NestInterceptor,
   Optional,
 } from '@nestjs/common';
-import { context, trace } from '@opentelemetry/api';
+import { context, INVALID_TRACEID, trace } from '@opentelemetry/api';
 import { AttributionReporter } from 'omniboxd/attribution/attribution-reporter.service';
+import {
+  isCoreOpHttpRequest,
+  isCoreOpWsPattern,
+} from 'omniboxd/attribution/core-op-request';
 import { Observable } from 'rxjs';
 import { finalize, tap } from 'rxjs/operators';
 import { Socket } from 'socket.io';
@@ -33,6 +39,23 @@ function isLoginRoute(method: string, url: string): boolean {
   );
 }
 
+function readInternalHeaderUserId(
+  url: string,
+  headers: Record<string, string | string[] | undefined> | undefined,
+): string | null {
+  if (!url.split('?')[0].startsWith('/internal/api/v1/') || !headers) {
+    return null;
+  }
+  const raw = headers['x-user-id'];
+  if (typeof raw === 'string' && raw.trim().length > 0) {
+    return raw.trim();
+  }
+  if (Array.isArray(raw) && typeof raw[0] === 'string' && raw[0].trim()) {
+    return raw[0].trim();
+  }
+  return null;
+}
+
 @Injectable()
 export class UserInterceptor implements NestInterceptor {
   constructor(
@@ -51,12 +74,18 @@ export class UserInterceptor implements NestInterceptor {
       (span) => {
         const ctxType = executionContext.getType();
         let userId: string | null = null;
+        let isCoreOp = false;
+        let coreOpReported = false;
         if (ctxType === 'http') {
           const httpReq = executionContext.switchToHttp().getRequest();
           const httpRes = executionContext.switchToHttp().getResponse();
+          const requestUrl = httpReq.originalUrl ?? httpReq.url;
           if (httpReq.user?.id) {
             userId = httpReq.user.id;
+          } else {
+            userId = readInternalHeaderUserId(requestUrl, httpReq.headers);
           }
+          isCoreOp = isCoreOpHttpRequest(httpReq.method, requestUrl);
           if (
             isLoginRoute(httpReq.method, httpReq.url) &&
             httpRes &&
@@ -77,20 +106,40 @@ export class UserInterceptor implements NestInterceptor {
             };
           }
         } else if (ctxType === 'ws') {
-          const client = executionContext.switchToWs().getClient<Socket>();
+          const wsContext = executionContext.switchToWs();
+          const client = wsContext.getClient<Socket>();
           userId = client.data?.userId ?? null;
+          isCoreOp = isCoreOpWsPattern(wsContext.getPattern());
         }
+        const reportCoreOpOnce = () => {
+          if (!isCoreOp || coreOpReported || !userId) {
+            return;
+          }
+          coreOpReported = true;
+          const rawTraceId = span.spanContext?.().traceId;
+          const traceId =
+            rawTraceId && rawTraceId !== INVALID_TRACEID
+              ? rawTraceId
+              : randomUUID();
+          this.attributionReporter?.reportCoreOp(userId, traceId, new Date());
+        };
         return next.handle().pipe(
-          tap((responseBody) => {
-            if (!userId && ctxType === 'http') {
-              const httpReq = executionContext.switchToHttp().getRequest();
-              if (
-                isLoginRoute(httpReq.method, httpReq.url) &&
-                responseBody?.id
-              ) {
-                userId = responseBody.id;
+          tap({
+            next: (responseBody) => {
+              if (!userId && ctxType === 'http') {
+                const httpReq = executionContext.switchToHttp().getRequest();
+                if (
+                  isLoginRoute(httpReq.method, httpReq.url) &&
+                  responseBody?.id
+                ) {
+                  userId = responseBody.id;
+                }
               }
-            }
+              reportCoreOpOnce();
+            },
+            complete: () => {
+              reportCoreOpOnce();
+            },
           }),
           finalize(() => {
             if (userId) {

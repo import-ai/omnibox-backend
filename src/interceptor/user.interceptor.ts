@@ -9,7 +9,6 @@ import { context, trace } from '@opentelemetry/api';
 import { AttributionReporter } from 'omniboxd/attribution/attribution-reporter.service';
 import { Observable } from 'rxjs';
 import { finalize, tap } from 'rxjs/operators';
-import { Socket } from 'socket.io';
 
 const LOGIN_ROUTES = [
   { method: 'GET', url: '/api/v1/wechat/callback' },
@@ -76,9 +75,6 @@ export class UserInterceptor implements NestInterceptor {
               return originalJson(body);
             };
           }
-        } else if (ctxType === 'ws') {
-          const client = executionContext.switchToWs().getClient<Socket>();
-          userId = client.data?.userId ?? null;
         }
         return next.handle().pipe(
           tap((responseBody) => {

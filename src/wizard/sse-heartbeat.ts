@@ -21,7 +21,7 @@ export const SSE_HEARTBEAT_EVENT: Readonly<MessageEvent> = Object.freeze({
  * event type after dispatching a block that carried data, so a data-less
  * named event would relabel the next `data:` block in the same chunk and lose
  * it. Apply it at the `@Sse()` controller layer only: the service observables
- * also feed the non-streaming open API and the websocket gateway. Each ping is
+ * also feed the non-streaming open API. Each ping is
  * a fresh copy of `SSE_HEARTBEAT_EVENT` because SseStream assigns an `id` onto
  * the message it writes. Because the ping is appended here rather than through
  * the session it never enters the replay buffer or the Redis stream.

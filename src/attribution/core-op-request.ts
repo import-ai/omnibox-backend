@@ -34,8 +34,6 @@ const CORE_OP_HTTP_PATTERNS: Readonly<Record<string, readonly RegExp[]>> = {
   ],
 };
 
-const CORE_OP_WS_PATTERNS = new Set(['ask', 'write', 'share_ask']);
-
 /**
  * Matches HTTP routes counted as core_ops in Metabase Question #311
  * (resource create/upload/collect, edit, delete/trash, and conversation start).
@@ -45,8 +43,4 @@ export function isCoreOpHttpRequest(method: string, url: string): boolean {
   if (!patterns) return false;
   const path = url.split('?')[0].replace(/\/+$/, '');
   return patterns.some((pattern) => pattern.test(path));
-}
-
-export function isCoreOpWsPattern(pattern: string): boolean {
-  return CORE_OP_WS_PATTERNS.has(pattern);
 }

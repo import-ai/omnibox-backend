@@ -182,29 +182,6 @@ describe('UserInterceptor', () => {
       expect.any(Date),
     );
   });
-
-  it('reports core op for matching websocket patterns only', () => {
-    const reportCoreOp = jest.fn();
-    const interceptor = new UserInterceptor({ reportCoreOp } as any);
-
-    interceptor
-      .intercept(createWsContext('ask', 'user-ws'), {
-        handle: () => of(undefined),
-      })
-      .subscribe();
-    interceptor
-      .intercept(createWsContext('share_write', 'user-ws'), {
-        handle: () => of(undefined),
-      })
-      .subscribe();
-
-    expect(reportCoreOp).toHaveBeenCalledTimes(1);
-    expect(reportCoreOp).toHaveBeenCalledWith(
-      'user-ws',
-      '11111111111111111111111111111111',
-      expect.any(Date),
-    );
-  });
 });
 
 function createHttpContext(
@@ -222,16 +199,6 @@ function createHttpContext(
     switchToHttp: () => ({
       getRequest: () => request,
       getResponse: () => response,
-    }),
-  } as ExecutionContext;
-}
-
-function createWsContext(pattern: string, userId?: string): ExecutionContext {
-  return {
-    getType: () => 'ws',
-    switchToWs: () => ({
-      getClient: () => ({ data: userId ? { userId } : {} }),
-      getPattern: () => pattern,
     }),
   } as ExecutionContext;
 }

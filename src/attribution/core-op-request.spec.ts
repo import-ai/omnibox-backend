@@ -1,4 +1,4 @@
-import { isCoreOpHttpRequest, isCoreOpWsPattern } from './core-op-request';
+import { isCoreOpHttpRequest } from './core-op-request';
 
 describe('core-op-request', () => {
   it.each([
@@ -47,13 +47,5 @@ describe('core-op-request', () => {
     ['PUT', '/api/v1/namespaces/ns-1/resources/manual-sort'],
   ])('does not match non-core-op HTTP route %s %s', (method, url) => {
     expect(isCoreOpHttpRequest(method, url)).toBe(false);
-  });
-
-  it('matches only ask, write, and share_ask websocket patterns', () => {
-    expect(isCoreOpWsPattern('ask')).toBe(true);
-    expect(isCoreOpWsPattern('write')).toBe(true);
-    expect(isCoreOpWsPattern('share_ask')).toBe(true);
-    expect(isCoreOpWsPattern('share_write')).toBe(false);
-    expect(isCoreOpWsPattern('ping')).toBe(false);
   });
 });

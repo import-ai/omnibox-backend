@@ -9,13 +9,9 @@ import {
 } from '@nestjs/common';
 import { context, INVALID_TRACEID, trace } from '@opentelemetry/api';
 import { AttributionReporter } from 'omniboxd/attribution/attribution-reporter.service';
-import {
-  isCoreOpHttpRequest,
-  isCoreOpWsPattern,
-} from 'omniboxd/attribution/core-op-request';
+import { isCoreOpHttpRequest } from 'omniboxd/attribution/core-op-request';
 import { Observable } from 'rxjs';
 import { finalize, tap } from 'rxjs/operators';
-import { Socket } from 'socket.io';
 
 const LOGIN_ROUTES = [
   { method: 'GET', url: '/api/v1/wechat/callback' },
@@ -105,11 +101,6 @@ export class UserInterceptor implements NestInterceptor {
               return originalJson(body);
             };
           }
-        } else if (ctxType === 'ws') {
-          const wsContext = executionContext.switchToWs();
-          const client = wsContext.getClient<Socket>();
-          userId = client.data?.userId ?? null;
-          isCoreOp = isCoreOpWsPattern(wsContext.getPattern());
         }
         const reportCoreOpOnce = () => {
           if (!isCoreOp || coreOpReported || !userId) {

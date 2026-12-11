@@ -9,7 +9,8 @@ function build() {
     email: 'alice@example.com',
   };
   const namespace = { id: 'ns-1', name: 'alice 的空间' };
-  const manager: { transaction: jest.Mock; update: jest.Mock } = {
+  const manager = {
+    query: jest.fn(),
     transaction: jest.fn(),
     update: jest.fn(),
   };
@@ -30,8 +31,10 @@ function build() {
     createUserNamespace: jest.fn(() => Promise.resolve(namespace)),
   };
   const otpService = {
-    verifyOtp: jest.fn(() => Promise.resolve()),
-    verifyMagicToken: jest.fn(() => Promise.resolve('alice@example.com')),
+    verifyOtp: jest.fn().mockResolvedValue({ contact: 'alice@example.com' }),
+    verifyMagicToken: jest
+      .fn()
+      .mockResolvedValue({ contact: 'alice@example.com' }),
   };
   const socialService = {
     getValidUsername: jest.fn(() => Promise.resolve('alice')),
@@ -163,11 +166,17 @@ describe('AuthService sign-up namespace', () => {
       invitation: { namespaceId: 'team-ns' },
     });
 
-    await expect(service.acceptInvite('invite-token', 'zh')).resolves.toEqual({
+    await expect(
+      service.acceptInvite('invite-token', 'zh', '000018'),
+    ).resolves.toEqual({
       id: 'user-1',
       access_token: 'jwt-1',
       namespaceId: 'team-ns',
     });
+    expect(manager.query).toHaveBeenCalledWith(
+      "SELECT set_config('omnibox.registration_invite_code', $1, true)",
+      ['000018'],
+    );
     expect(userService.create).toHaveBeenCalled();
     expect(namespaceService.createUserNamespace).toHaveBeenCalledTimes(1);
     expect(manager.update).toHaveBeenCalledWith(expect.anything(), 'user-1', {
@@ -182,12 +191,18 @@ describe('AuthService sign-up namespace', () => {
       username: 'old',
     });
 
-    const result = await service.verifyOTP('alice@example.com', '123456');
+    const result = await service.verifyOTP(
+      'alice@example.com',
+      '123456',
+      'zh',
+      '000002',
+    );
 
     expect(result).toMatchObject({ id: 'user-old', is_new_user: false });
     expect((result as { namespace_id?: string }).namespace_id).toBeUndefined();
     expect(namespaceService.createUserNamespace).not.toHaveBeenCalled();
     expect(manager.update).not.toHaveBeenCalled();
+    expect(manager.query).not.toHaveBeenCalled();
   });
 
   it('does not return a namespace for the phone race retry', async () => {
@@ -204,5 +219,48 @@ describe('AuthService sign-up namespace', () => {
     expect((result as { namespace_id?: string }).namespace_id).toBeUndefined();
     expect(namespaceService.createUserNamespace).not.toHaveBeenCalled();
     expect(manager.update).not.toHaveBeenCalled();
+    expect(manager.query).not.toHaveBeenCalled();
+  });
+});
+
+describe('registration invite context', () => {
+  const sql = "SELECT set_config('omnibox.registration_invite_code', $1, true)";
+
+  it('uses the code attached to the verified challenge, before inserting the account', async () => {
+    const { service, manager, otpService, userService } = build();
+    otpService.verifyOtp.mockResolvedValue({
+      contact: 'alice@example.com',
+      registrationInviteCode: '000003',
+    });
+    await service.verifyOTP('alice@example.com', '654321', 'en', '000099');
+    expect(manager.query).toHaveBeenCalledWith(sql, ['000003']);
+    expect(manager.query.mock.invocationCallOrder[0]).toBeLessThan(
+      userService.create.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('takes a preselected code on a direct phone signup', async () => {
+    const { service, manager } = build();
+    await service.verifyPhoneOTP('+8613800000000', '654321', 'en', '000004');
+    expect(manager.query).toHaveBeenCalledWith(sql, ['000004']);
+  });
+
+  it('uses the original email challenge on another device', async () => {
+    const { service, manager, otpService } = build();
+    otpService.verifyMagicToken.mockResolvedValue({
+      contact: 'alice@example.com',
+      registrationInviteCode: '000005',
+    });
+    await service.verifyMagicLink('signed-token');
+    expect(manager.query).toHaveBeenCalledWith(sql, ['000005']);
+  });
+
+  it('does not enter a signup transaction after verification fails', async () => {
+    const { service, manager, otpService } = build();
+    otpService.verifyOtp.mockRejectedValue(new Error('Invalid OTP'));
+    await expect(
+      service.verifyOTP('alice@example.com', '654321', 'en', '000001'),
+    ).rejects.toThrow('Invalid OTP');
+    expect(manager.transaction).not.toHaveBeenCalled();
   });
 });

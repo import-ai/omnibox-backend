@@ -7,9 +7,13 @@ import { ContactRateLimiter } from 'omniboxd/rate-limit/contact-rate-limiter.ser
 
 type DeliveryChannel = 'email' | 'sms';
 
-interface OtpRecord {
+interface VerifiedOtp {
+  contact: string;
+  registrationInviteCode?: string;
+}
+
+interface OtpRecord extends VerifiedOtp {
   code: string;
-  contact: string; // email or phone number
   channel: DeliveryChannel;
   expiresAt: number;
   attempts: number;
@@ -46,6 +50,7 @@ export class OtpService {
   async generateOtp(
     contact: string,
     channel: DeliveryChannel = 'email',
+    registrationInviteCode?: string,
   ): Promise<{ code: string; magicToken: string }> {
     await this.contactRateLimiter.consume(contact);
 
@@ -59,6 +64,7 @@ export class OtpService {
       channel,
       expiresAt: now + this.OTP_EXPIRY_MS,
       attempts: 0,
+      registrationInviteCode,
     };
     await this.cacheService.set(
       this.otpNamespace,
@@ -78,9 +84,9 @@ export class OtpService {
 
   /**
    * Verify OTP code for contact (email or phone)
-   * Returns true if valid, throws error if invalid
+   * Returns the verified contact and registration context
    */
-  async verifyOtp(contact: string, code: string): Promise<boolean> {
+  async verifyOtp(contact: string, code: string): Promise<VerifiedOtp> {
     const record = await this.cacheService.get<OtpRecord>(
       this.otpNamespace,
       contact,
@@ -122,14 +128,17 @@ export class OtpService {
 
     // Success - remove the OTP (one-time use)
     await this.cacheService.delete(this.otpNamespace, contact);
-    return true;
+    return {
+      contact: record.contact,
+      registrationInviteCode: record.registrationInviteCode,
+    };
   }
 
   /**
    * Verify magic link token
    * Returns contact (email or phone) if valid, throws error if invalid
    */
-  async verifyMagicToken(token: string): Promise<string> {
+  async verifyMagicToken(token: string): Promise<VerifiedOtp> {
     try {
       const payload = this.jwtService.verify(token);
 
@@ -150,7 +159,10 @@ export class OtpService {
 
       // Success - remove the OTP (one-time use)
       await this.cacheService.delete(this.otpNamespace, payload.contact);
-      return payload.contact;
+      return {
+        contact: record.contact,
+        registrationInviteCode: record.registrationInviteCode,
+      };
     } catch (error) {
       if (
         error instanceof TokenExpiredError ||

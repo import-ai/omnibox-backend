@@ -15,14 +15,19 @@ function build() {
   const namespaceService = {
     createUserNamespace: jest.fn().mockResolvedValue({ id: 'ns-1' }),
   };
-  const manager = { transaction: jest.fn(), update: jest.fn() };
+  const manager = {
+    transaction: jest.fn(),
+    update: jest.fn(),
+    query: jest.fn(),
+  };
   manager.transaction.mockImplementation((callback) => callback(manager));
   const dataSource = { manager };
   const socialService = {
     getState: jest.fn().mockResolvedValue({
-      type: 'open',
+      type: 'open_weixin',
       redirectUrl: 'https://omnibox.pro/callback',
     }),
+    claimRegistrationInvite: jest.fn().mockResolvedValue('000018'),
     updateState: jest.fn().mockResolvedValue(undefined),
     getValidUsername: jest.fn().mockResolvedValue('alice'),
   };
@@ -48,7 +53,7 @@ function build() {
     { t: (key: string) => key } as never,
     socialService as never,
   );
-  return { service, manager, userService, namespaceService };
+  return { service, manager, userService, namespaceService, socialService };
 }
 
 function wechatOAuthResponses() {
@@ -65,6 +70,18 @@ function wechatOAuthResponses() {
 describe('WechatService new-user registration namespace', () => {
   afterEach(() => jest.restoreAllMocks());
 
+  it('keeps the invite available when WeChat rejects authorization', async () => {
+    const { service, manager, socialService } = build();
+    jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValueOnce(Response.json({ errcode: 40029 }));
+    await expect(
+      service.handleCallback('invalid', 'state-1', '', 'zh'),
+    ).rejects.toThrow();
+    expect(socialService.claimRegistrationInvite).not.toHaveBeenCalled();
+    expect(manager.transaction).not.toHaveBeenCalled();
+  });
+
   it('records the personal namespace on a web callback sign-up', async () => {
     const { service, manager } = build();
     const fetchMock = jest
@@ -77,6 +94,10 @@ describe('WechatService new-user registration namespace', () => {
     ).resolves.toMatchObject({ id: 'user-1', access_token: 'jwt-1' });
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(manager.query).toHaveBeenCalledWith(
+      "SELECT set_config('omnibox.registration_invite_code', $1, true)",
+      ['000018'],
+    );
     expect(manager.update).toHaveBeenCalledWith(expect.anything(), 'user-1', {
       registrationNamespaceId: 'ns-1',
     });
@@ -90,12 +111,16 @@ describe('WechatService new-user registration namespace', () => {
       .mockResolvedValueOnce(wechatOAuthResponses()[1]);
 
     await expect(
-      service.nativeLogin('code-1', 'ios', 'zh'),
+      service.nativeLogin('code-1', 'ios', 'zh', '000018'),
     ).resolves.toMatchObject({
       id: 'user-1',
       is_new_user: true,
       access_token: 'jwt-1',
     });
+    expect(manager.query).toHaveBeenCalledWith(
+      "SELECT set_config('omnibox.registration_invite_code', $1, true)",
+      ['000018'],
+    );
     expect(manager.update).toHaveBeenCalledWith(expect.anything(), 'user-1', {
       registrationNamespaceId: 'ns-1',
     });
@@ -110,11 +135,42 @@ describe('WechatService new-user registration namespace', () => {
       );
 
     await expect(
-      service.miniProgramLogin('code-1', 'zh'),
+      service.miniProgramLogin('code-1', 'zh', '000018'),
     ).resolves.toMatchObject({ id: 'user-1', access_token: 'jwt-1' });
+    expect(manager.query).toHaveBeenCalledWith(
+      "SELECT set_config('omnibox.registration_invite_code', $1, true)",
+      ['000018'],
+    );
     expect(manager.update).toHaveBeenCalledWith(expect.anything(), 'user-1', {
       registrationNamespaceId: 'ns-1',
     });
+  });
+
+  it('uses the initial QR state when a different device completes mini-program login', async () => {
+    const { service, manager, socialService } = build();
+    const state = { type: 'weixin', registrationInviteCode: '000018' };
+    socialService.getState.mockResolvedValue(state);
+    jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValue(
+        Response.json({ openid: 'mini-openid', unionid: 'mini-unionid' }),
+      );
+
+    await expect(
+      service.completeMiniProgramState('qr-state', 'code-1', 'zh'),
+    ).resolves.toMatchObject({
+      id: 'user-1',
+      is_new_user: true,
+    });
+    expect(socialService.claimRegistrationInvite).toHaveBeenCalledWith(
+      'qr-state',
+      state,
+      'mini-unionid',
+    );
+    expect(manager.query).toHaveBeenCalledWith(
+      "SELECT set_config('omnibox.registration_invite_code', $1, true)",
+      ['000018'],
+    );
   });
 
   it('does not record a namespace for an existing user', async () => {
@@ -132,5 +188,6 @@ describe('WechatService new-user registration namespace', () => {
       service.handleCallback('code-1', 'state-1', '', 'zh'),
     ).resolves.toMatchObject({ id: 'user-old' });
     expect(manager.update).not.toHaveBeenCalled();
+    expect(manager.query).not.toHaveBeenCalled();
   });
 });

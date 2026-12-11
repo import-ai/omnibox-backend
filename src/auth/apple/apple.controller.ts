@@ -4,6 +4,7 @@ import { Request, Response } from 'express';
 import { AppleService } from 'omniboxd/auth/apple/apple.service';
 import { AuthService } from 'omniboxd/auth/auth.service';
 import { Public } from 'omniboxd/auth/decorators/public.auth.decorator';
+import { RegistrationInviteCode } from 'omniboxd/auth/registration-invite-code';
 import {
   getSessionCookieMaxAge,
   setSessionCookie,
@@ -29,8 +30,8 @@ export class AppleController extends SocialController {
 
   @Public()
   @Get('auth-config')
-  getAuthConfig() {
-    return this.appleService.getAuthConfig();
+  getAuthConfig(@RegistrationInviteCode() inviteCode?: string) {
+    return this.appleService.getAuthConfig(inviteCode);
   }
 
   @Public()
@@ -81,6 +82,7 @@ export class AppleController extends SocialController {
       username?: string;
       lang?: string;
     },
+    @RegistrationInviteCode() inviteCode?: string,
   ) {
     const userId = this.findUserId(req.headers.authorization);
 
@@ -91,6 +93,7 @@ export class AppleController extends SocialController {
       body.username,
       userId,
       body.lang,
+      inviteCode,
     );
 
     if (loginData && loginData.access_token) {

@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import * as appleSignin from 'apple-signin-auth';
 import { nanoid } from 'nanoid';
 import { I18nService } from 'nestjs-i18n';
+import { setRegistrationInviteCode } from 'omniboxd/auth/registration-invite-code';
 import { SocialService } from 'omniboxd/auth/social.service';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { NamespacesService } from 'omniboxd/namespaces/namespaces.service';
@@ -53,7 +54,7 @@ export class AppleService {
     };
   }
 
-  async getAuthConfig(): Promise<{
+  async getAuthConfig(inviteCode?: string): Promise<{
     clientId: string;
     scope: string;
     redirectURI: string;
@@ -61,7 +62,13 @@ export class AppleService {
     nonce: string;
   }> {
     const nonce = nanoid(32);
-    const state = await this.socialService.generateState('apple', '', nonce);
+    const state = await this.socialService.generateState(
+      'apple',
+      '',
+      nonce,
+      undefined,
+      inviteCode,
+    );
 
     return {
       clientId: this.clientId,
@@ -80,7 +87,7 @@ export class AppleService {
     lang?: string,
   ): Promise<any> {
     const stateInfo = await this.socialService.getState(state);
-    if (!stateInfo) {
+    if (!stateInfo || stateInfo.type !== 'apple') {
       const message = this.i18n.t('auth.errors.invalidStateIdentifier');
       throw new AppException(
         message,
@@ -115,6 +122,11 @@ export class AppleService {
       );
     }
 
+    const inviteCode = await this.socialService.claimRegistrationInvite(
+      state,
+      stateInfo,
+      appleUserId,
+    );
     if (userId) {
       const appleUser = await this.userService.findByLoginId(appleUserId);
       if (appleUser) {
@@ -247,6 +259,7 @@ export class AppleService {
         metadata.name = user.name;
       }
 
+      await setRegistrationInviteCode(tx, inviteCode);
       const appleUser = await this.userService.createUserBinding(
         {
           username,
@@ -270,6 +283,7 @@ export class AppleService {
       });
 
       const returnValue = {
+        is_new_user: true,
         id: appleUser.id,
         access_token: this.jwtService.sign({
           sub: appleUser.id,
@@ -277,7 +291,9 @@ export class AppleService {
         }),
       };
       stateInfo.userInfo = returnValue;
-      await this.socialService.updateState(state, stateInfo);
+      tx.afterCommitHooks.push(() =>
+        this.socialService.updateState(state, stateInfo),
+      );
       return returnValue;
     });
   }
@@ -289,6 +305,7 @@ export class AppleService {
     clientUsername: string | undefined,
     userId: string | undefined,
     lang?: string,
+    inviteCode?: string,
   ): Promise<any> {
     let appleUserId: string;
     let email: string | undefined;
@@ -451,6 +468,7 @@ export class AppleService {
         metadata.name = user.name;
       }
 
+      await setRegistrationInviteCode(tx, inviteCode);
       const appleUser = await this.userService.createUserBinding(
         {
           username,

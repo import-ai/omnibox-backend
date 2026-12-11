@@ -24,6 +24,7 @@ import { InvitePayloadDto } from './dto/invite-payload.dto';
 import { SendPhoneOtpResponseDto } from './dto/phone-otp.dto';
 import { SignUpPayloadDto } from './dto/signup-payload.dto';
 import { OtpService } from './otp.service';
+import { setRegistrationInviteCode } from './registration-invite-code';
 import { SocialService } from './social.service';
 
 @Injectable()
@@ -132,6 +133,7 @@ export class AuthService {
   async sendSignupOTP(
     email: string,
     baseUrl: string,
+    inviteCode?: string,
   ): Promise<SendEmailOtpResponseDto> {
     const account = await this.userService.findByEmail(email);
 
@@ -141,7 +143,11 @@ export class AuthService {
     }
 
     // Generate OTP code and magic link token for new user
-    const { code, magicToken } = await this.otpService.generateOtp(email);
+    const { code, magicToken } = await this.otpService.generateOtp(
+      email,
+      'email',
+      inviteCode,
+    );
 
     // Build magic link URL
     const magicLink = appendTokenToUrl(baseUrl, magicToken);
@@ -155,10 +161,19 @@ export class AuthService {
   /**
    * Verify OTP and complete registration or login
    */
-  async verifyOTP(email: string, code: string, lang?: string) {
+  async verifyOTP(
+    email: string,
+    code: string,
+    lang?: string,
+    inviteCode?: string,
+  ) {
     // Verify the OTP code
-    await this.otpService.verifyOtp(email, code);
-    return this.handleAuthenticationOrRegistration(email, lang);
+    const verified = await this.otpService.verifyOtp(email, code);
+    return this.handleAuthenticationOrRegistration(
+      email,
+      lang,
+      verified.registrationInviteCode ?? inviteCode,
+    );
   }
 
   /**
@@ -166,8 +181,12 @@ export class AuthService {
    */
   async verifyMagicLink(token: string, lang?: string) {
     // Verify the magic link token and get email
-    const email = await this.otpService.verifyMagicToken(token);
-    return this.handleAuthenticationOrRegistration(email, lang);
+    const verified = await this.otpService.verifyMagicToken(token);
+    return this.handleAuthenticationOrRegistration(
+      verified.contact,
+      lang,
+      verified.registrationInviteCode,
+    );
   }
 
   /**
@@ -177,6 +196,7 @@ export class AuthService {
   private async handleAuthenticationOrRegistration(
     email: string,
     lang?: string,
+    inviteCode?: string,
   ) {
     // Check if user already exists
     const existingUser = await this.userService.findByEmail(email);
@@ -207,6 +227,7 @@ export class AuthService {
       );
 
       // Create user with empty password
+      await setRegistrationInviteCode(tx, inviteCode);
       const user = await this.userService.create(
         {
           email,
@@ -265,7 +286,10 @@ export class AuthService {
   /**
    * Send OTP to phone for signup only
    */
-  async sendSignupPhoneOTP(phone: string): Promise<SendPhoneOtpResponseDto> {
+  async sendSignupPhoneOTP(
+    phone: string,
+    inviteCode?: string,
+  ): Promise<SendPhoneOtpResponseDto> {
     const account = await this.userService.findByPhone(phone);
 
     if (account) {
@@ -274,7 +298,11 @@ export class AuthService {
     }
 
     // Generate OTP code for new user
-    const { code } = await this.otpService.generateOtp(phone, 'sms');
+    const { code } = await this.otpService.generateOtp(
+      phone,
+      'sms',
+      inviteCode,
+    );
 
     // Send SMS with code
     await this.smsService.sendOtp(phone, code);
@@ -285,10 +313,19 @@ export class AuthService {
   /**
    * Verify phone OTP and complete registration or login
    */
-  async verifyPhoneOTP(phone: string, code: string, lang?: string) {
+  async verifyPhoneOTP(
+    phone: string,
+    code: string,
+    lang?: string,
+    inviteCode?: string,
+  ) {
     // Verify the OTP code
-    await this.otpService.verifyOtp(phone, code);
-    return this.handlePhoneAuthenticationOrRegistration(phone, lang);
+    const verified = await this.otpService.verifyOtp(phone, code);
+    return this.handlePhoneAuthenticationOrRegistration(
+      phone,
+      lang,
+      verified.registrationInviteCode ?? inviteCode,
+    );
   }
 
   /**
@@ -297,6 +334,7 @@ export class AuthService {
   private async handlePhoneAuthenticationOrRegistration(
     phone: string,
     lang?: string,
+    inviteCode?: string,
   ) {
     // Check if user already exists
     const existingUser = await this.userService.findByPhone(phone);
@@ -329,6 +367,7 @@ export class AuthService {
         );
 
         // Create user with phone binding
+        await setRegistrationInviteCode(tx, inviteCode);
         const user = await this.userService.createUserWithPhone(
           {
             phone,
@@ -661,7 +700,7 @@ export class AuthService {
     });
   }
 
-  async acceptInvite(token: string, lang?: string) {
+  async acceptInvite(token: string, lang?: string, inviteCode?: string) {
     // Verify and decode the JWT token
     const payload: SignUpPayloadDto = this.jwtVerify(token);
 
@@ -708,6 +747,7 @@ export class AuthService {
       );
 
       // Create user with empty password (invited users)
+      await setRegistrationInviteCode(tx, inviteCode);
       const user = await this.userService.create(
         {
           email,

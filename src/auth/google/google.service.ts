@@ -2,6 +2,7 @@ import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { I18nService } from 'nestjs-i18n';
+import { setRegistrationInviteCode } from 'omniboxd/auth/registration-invite-code';
 import { SocialService } from 'omniboxd/auth/social.service';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { NamespacesService } from 'omniboxd/namespaces/namespaces.service';
@@ -92,12 +93,13 @@ export class GoogleService {
     };
   }
 
-  async authUrl(redirectUrl?: string): Promise<string> {
+  async authUrl(redirectUrl?: string, inviteCode?: string): Promise<string> {
     const state = await this.socialService.generateState(
       'google',
       '',
       '',
       redirectUrl,
+      inviteCode,
     );
 
     const params = new URLSearchParams({
@@ -117,7 +119,7 @@ export class GoogleService {
     lang?: string,
   ): Promise<any> {
     const stateInfo = await this.socialService.getState(state);
-    if (!stateInfo) {
+    if (!stateInfo || stateInfo.type !== 'google') {
       const message = this.i18n.t('auth.errors.invalidStateIdentifier');
       throw new AppException(
         message,
@@ -198,6 +200,11 @@ export class GoogleService {
       );
     }
 
+    const inviteCode = await this.socialService.claimRegistrationInvite(
+      state,
+      stateInfo,
+      userData.sub,
+    );
     if (userId) {
       const googleUser = await this.userService.findByLoginId(userData.sub);
       if (googleUser) {
@@ -299,6 +306,7 @@ export class GoogleService {
         manager,
       );
       this.logger.debug({ nickname, username });
+      await setRegistrationInviteCode(tx, inviteCode);
       const googleUser = await this.userService.createUserBinding(
         {
           username,
@@ -322,6 +330,7 @@ export class GoogleService {
       });
 
       const returnValue = {
+        is_new_user: true,
         id: googleUser.id,
         access_token: this.jwtService.sign({
           sub: googleUser.id,
@@ -330,7 +339,9 @@ export class GoogleService {
         redirectUrl: stateInfo.redirectUrl,
       };
       stateInfo.userInfo = returnValue;
-      await this.socialService.updateState(state, stateInfo);
+      tx.afterCommitHooks.push(() =>
+        this.socialService.updateState(state, stateInfo),
+      );
       return returnValue;
     });
   }
@@ -345,6 +356,7 @@ export class GoogleService {
     idToken: string,
     userId?: string,
     lang?: string,
+    inviteCode?: string,
   ): Promise<any> {
     if (!idToken) {
       const providerName = this.i18n.t('auth.providers.google');
@@ -543,6 +555,7 @@ export class GoogleService {
         manager,
       );
       this.logger.debug({ nickname, username, source: 'google-mobile' });
+      await setRegistrationInviteCode(tx, inviteCode);
       const googleUser = await this.userService.createUserBinding(
         {
           username,

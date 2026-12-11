@@ -16,6 +16,7 @@ export interface UserSocialState {
   expiresIn: number;
   nonce?: string;
   deviceTokenHash?: string;
+  registrationInviteCode?: string;
   userInfo?: WechatCheckResponseDto['user'];
   redirectUrl?: string;
 }
@@ -26,6 +27,7 @@ const ALL_CJK_PATTERN =
 @Injectable()
 export class SocialService {
   private readonly namespace = '/social/states';
+  private readonly inviteClaims = '/social/registration-invites';
   private readonly minUsernameLength = 2;
   private readonly maxUsernameLength = 32;
 
@@ -47,6 +49,7 @@ export class SocialService {
     prefix: string = '',
     nonce: string = '',
     redirectUrl?: string,
+    registrationInviteCode?: string,
   ): Promise<string> {
     const key = `${prefix ? prefix + '_' : ''}${generateId()}`;
     const expiresIn = 5 * 60 * 1000; // Expires in 5 minutes
@@ -57,16 +60,48 @@ export class SocialService {
         type,
         nonce,
         redirectUrl,
+        registrationInviteCode,
         createdAt: Date.now(),
         expiresIn,
       },
       expiresIn,
     );
+    if (registrationInviteCode) {
+      // The state also serves browser polling and can outlive its first callback.
+      await this.cacheService.set(this.inviteClaims, key, true, expiresIn);
+    }
     return key;
   }
 
   async getState(state: string) {
     return await this.cacheService.get<UserSocialState>(this.namespace, state);
+  }
+
+  async claimRegistrationInvite(
+    state: string,
+    info: UserSocialState,
+    providerId: string,
+  ) {
+    if (!info.registrationInviteCode) return undefined;
+    const ttl = info.expiresIn - (Date.now() - info.createdAt);
+    const ownerKey = state + '/owner';
+    // Reuse the original intent when the verified identity retries a failed signup.
+    if (
+      ttl > 0 &&
+      (await this.cacheService.consume(this.inviteClaims, state))
+    ) {
+      await this.cacheService.set(this.inviteClaims, ownerKey, providerId, ttl);
+    } else if (
+      ttl <= 0 ||
+      (await this.cacheService.get(this.inviteClaims, ownerKey)) !== providerId
+    ) {
+      throw new AppException(
+        this.i18n.t('auth.errors.invalidStateIdentifier'),
+        'INVALID_STATE_IDENTIFIER',
+        HttpStatus.UNAUTHORIZED,
+      );
+    }
+    return info.registrationInviteCode;
   }
 
   async deleteState(state: string) {

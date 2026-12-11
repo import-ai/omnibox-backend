@@ -4,6 +4,8 @@ import { I18nService } from 'nestjs-i18n';
 import { NamespaceRole } from 'omniboxd/namespaces/entities/namespace-member.entity';
 import { NamespacesService } from 'omniboxd/namespaces/namespaces.service';
 import { ResourcePermission } from 'omniboxd/permissions/resource-permission.enum';
+import { User } from 'omniboxd/user/entities/user.entity';
+import { Repository } from 'typeorm';
 
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
@@ -25,6 +27,7 @@ describe('AuthController invitation roles', () => {
       {
         t: () => 'You cannot assign an equal or higher role',
       } as unknown as I18nService,
+      {} as unknown as Repository<User>,
     );
   });
 

@@ -4,6 +4,7 @@ import { Request, Response } from 'express';
 import { AuthService } from 'omniboxd/auth/auth.service';
 import { Public } from 'omniboxd/auth/decorators/public.auth.decorator';
 import { GoogleService } from 'omniboxd/auth/google/google.service';
+import { RegistrationInviteCode } from 'omniboxd/auth/registration-invite-code';
 import {
   getSessionCookieMaxAge,
   setSessionCookie,
@@ -29,8 +30,11 @@ export class GoogleController extends SocialController {
 
   @Public()
   @Get('auth-url')
-  getAuthUrl(@Query('redirect') redirect?: string) {
-    return this.googleService.authUrl(redirect);
+  getAuthUrl(
+    @Query('redirect') redirect?: string,
+    @RegistrationInviteCode() inviteCode?: string,
+  ) {
+    return this.googleService.authUrl(redirect, inviteCode);
   }
 
   @Public()
@@ -67,6 +71,7 @@ export class GoogleController extends SocialController {
     @Req() req: Request,
     @Res() res: Response,
     @Body() body: { id_token: string; lang?: string },
+    @RegistrationInviteCode() inviteCode?: string,
   ) {
     const userId = this.findUserId(req.headers.authorization);
 
@@ -74,6 +79,7 @@ export class GoogleController extends SocialController {
       body.id_token,
       userId,
       body.lang,
+      inviteCode,
     );
 
     if (loginData && loginData.access_token) {

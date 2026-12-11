@@ -34,6 +34,7 @@ import {
   SendPhoneOtpResponseDto,
   VerifyPhoneOtpRequestDto,
 } from './dto/phone-otp.dto';
+import { RegistrationInviteCode } from './registration-invite-code';
 import { getSessionCookieMaxAge, setSessionCookie } from './session-cookie';
 
 @Controller('api/v1')
@@ -143,8 +144,9 @@ export class AuthController {
   async sendSignupOtp(
     @Body() dto: SendEmailOtpDto,
     @Body('url') url: string,
+    @RegistrationInviteCode() inviteCode?: string,
   ): Promise<SendEmailOtpResponseDto> {
-    return await this.authService.sendSignupOTP(dto.email, url);
+    return await this.authService.sendSignupOTP(dto.email, url, inviteCode);
   }
 
   @Public()
@@ -211,8 +213,9 @@ export class AuthController {
   @HttpCode(200)
   async sendSignupPhoneOtp(
     @Body() dto: SendPhoneOtpRequestDto,
+    @RegistrationInviteCode() inviteCode?: string,
   ): Promise<SendPhoneOtpResponseDto> {
-    return await this.authService.sendSignupPhoneOTP(dto.phone);
+    return await this.authService.sendSignupPhoneOTP(dto.phone, inviteCode);
   }
 
   @Public()
@@ -317,8 +320,13 @@ export class AuthController {
     @Request() req,
     @Res() res: Response,
     @Body('lang') lang?: string,
+    @RegistrationInviteCode() inviteCode?: string,
   ) {
-    const authData = await this.authService.acceptInvite(token, lang);
+    const authData = await this.authService.acceptInvite(
+      token,
+      lang,
+      inviteCode,
+    );
 
     setSessionCookie(
       req,

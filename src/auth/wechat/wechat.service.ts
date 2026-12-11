@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { createHash, timingSafeEqual } from 'crypto';
 import { I18nService } from 'nestjs-i18n';
 import { WechatCheckResponseDto } from 'omniboxd/auth/dto/wechat-login.dto';
+import { setRegistrationInviteCode } from 'omniboxd/auth/registration-invite-code';
 import { SocialService } from 'omniboxd/auth/social.service';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { NamespacesService } from 'omniboxd/namespaces/namespaces.service';
@@ -158,12 +159,13 @@ export class WechatService {
     );
   }
 
-  async getQrCodeParams(redirectUrl?: string) {
+  async getQrCodeParams(redirectUrl?: string, inviteCode?: string) {
     const state = await this.socialService.generateState(
       'open_weixin',
       '',
       '',
       redirectUrl,
+      inviteCode,
     );
     return {
       state,
@@ -178,12 +180,14 @@ export class WechatService {
     h5Redirect?: string,
     redirectUrl?: string,
     deviceToken?: string,
+    inviteCode?: string,
   ): Promise<string> {
     const state = await this.socialService.generateState(
       'weixin',
       '',
       '',
       redirectUrl,
+      inviteCode,
     );
     const stateInfo = await this.socialService.getState(state);
     if (stateInfo) {
@@ -210,15 +214,14 @@ export class WechatService {
     }
     this.assertDeviceToken(stateInfo.deviceTokenHash, deviceToken);
 
-    const userInfo = stateInfo.userInfo as
-      | { id?: string; access_token?: string }
-      | undefined;
+    const userInfo = stateInfo.userInfo;
     if (userInfo?.id && userInfo?.access_token) {
       await this.socialService.deleteState(state);
       return {
         status: 'success',
         user: {
           id: userInfo.id,
+          ...(userInfo.is_new_user === true && { is_new_user: true }),
           access_token: userInfo.access_token,
         },
       };
@@ -232,7 +235,7 @@ export class WechatService {
     code: string,
     lang?: string,
     deviceToken?: string,
-  ): Promise<{ id: string; access_token: string }> {
+  ): Promise<NonNullable<WechatCheckResponseDto['user']>> {
     const stateInfo = await this.socialService.getState(state);
     if (!stateInfo || stateInfo.type !== 'weixin') {
       const message = this.i18n.t('auth.errors.invalidStateIdentifier');
@@ -244,19 +247,25 @@ export class WechatService {
     }
     this.assertDeviceToken(stateInfo.deviceTokenHash, deviceToken);
 
-    const userInfo = stateInfo.userInfo as
-      | { id?: string; access_token?: string }
-      | undefined;
+    const userInfo = stateInfo.userInfo;
     if (userInfo?.id && userInfo?.access_token) {
       return {
         id: userInfo.id,
+        ...(userInfo.is_new_user === true && { is_new_user: true }),
         access_token: userInfo.access_token,
       };
     }
 
-    const loginData = await this.resolveMiniProgramLogin(code, lang);
+    const loginData = await this.resolveMiniProgramLogin(
+      code,
+      lang,
+      undefined,
+      (loginId) =>
+        this.socialService.claimRegistrationInvite(state, stateInfo, loginId),
+    );
     stateInfo.userInfo = {
       id: loginData.id,
+      is_new_user: loginData.is_new_user,
       access_token: loginData.access_token,
     };
     await this.socialService.updateState(state, stateInfo);
@@ -270,7 +279,7 @@ export class WechatService {
     lang?: string,
   ): Promise<any> {
     const stateInfo = await this.socialService.getState(state);
-    if (!stateInfo) {
+    if (!stateInfo || !['weixin', 'open_weixin'].includes(stateInfo.type)) {
       const message = this.i18n.t('auth.errors.invalidStateIdentifier');
       throw new AppException(
         message,
@@ -283,6 +292,11 @@ export class WechatService {
     const appSecret = isWeixin ? this.appSecret : this.openAppSecret;
     const userData = await this.fetchWechatUserData(appId, appSecret, code);
 
+    const inviteCode = await this.socialService.claimRegistrationInvite(
+      state,
+      stateInfo,
+      userData.unionid,
+    );
     if (userId) {
       const wechatUser = await this.userService.findByLoginId(userData.unionid);
       if (wechatUser) {
@@ -364,6 +378,7 @@ export class WechatService {
         manager,
       );
       this.logger.debug({ nickname, username });
+      await setRegistrationInviteCode(tx, inviteCode);
       const wechatUser = await this.userService.createUserBinding(
         {
           username,
@@ -384,6 +399,7 @@ export class WechatService {
         registrationNamespaceId: namespace.id,
       });
       const returnValue = {
+        is_new_user: true,
         id: wechatUser.id,
         access_token: this.jwtService.sign({
           sub: wechatUser.id,
@@ -394,7 +410,9 @@ export class WechatService {
         redirectUrl: stateInfo.redirectUrl,
       };
       stateInfo.userInfo = returnValue;
-      await this.socialService.updateState(state, stateInfo);
+      tx.afterCommitHooks.push(() =>
+        this.socialService.updateState(state, stateInfo),
+      );
       return returnValue;
     });
   }
@@ -463,6 +481,7 @@ export class WechatService {
     code: string,
     source?: string,
     lang?: string,
+    inviteCode?: string,
   ): Promise<any> {
     const userData = await this.fetchWechatUserData(
       this.nativeAppId || this.appId,
@@ -493,6 +512,7 @@ export class WechatService {
         manager,
       );
       this.logger.debug({ nickname, username });
+      await setRegistrationInviteCode(tx, inviteCode);
       const createdUser = await this.userService.createUserBinding(
         {
           username,
@@ -688,6 +708,8 @@ export class WechatService {
   private async resolveMiniProgramLogin(
     code: string,
     lang?: string,
+    inviteCode?: string,
+    claimInvite?: (loginId: string) => Promise<string | undefined>,
   ): Promise<any> {
     if (!this.miniProgramAppId || !this.miniProgramAppSecret) {
       const message = this.i18n.t('auth.errors.miniProgramNotConfigured', {
@@ -741,6 +763,7 @@ export class WechatService {
       ? sessionData.unionid
       : `miniprogram_${sessionData.openid}`;
 
+    if (claimInvite) inviteCode = await claimInvite(loginId);
     const wechatUser = await this.userService.findByLoginId(loginId);
 
     if (wechatUser) {
@@ -766,6 +789,7 @@ export class WechatService {
         manager,
       );
       this.logger.debug({ username });
+      await setRegistrationInviteCode(tx, inviteCode);
       const wechatUser = await this.userService.createUserBinding(
         {
           username,
@@ -789,6 +813,7 @@ export class WechatService {
         registrationNamespaceId: namespace.id,
       });
       return {
+        is_new_user: true,
         id: wechatUser.id,
         username: wechatUser.username,
         access_token: this.jwtService.sign({
@@ -798,7 +823,11 @@ export class WechatService {
     });
   }
 
-  async miniProgramLogin(code: string, lang?: string): Promise<any> {
-    return this.resolveMiniProgramLogin(code, lang);
+  async miniProgramLogin(
+    code: string,
+    lang?: string,
+    inviteCode?: string,
+  ): Promise<any> {
+    return this.resolveMiniProgramLogin(code, lang, inviteCode);
   }
 }

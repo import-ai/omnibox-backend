@@ -22,14 +22,20 @@ function build() {
   const namespaceService = {
     createUserNamespace: jest.fn().mockResolvedValue({ id: 'ns-1' }),
   };
-  const manager = { transaction: jest.fn(), update: jest.fn() };
+  const manager = {
+    transaction: jest.fn(),
+    update: jest.fn(),
+    query: jest.fn(),
+  };
   manager.transaction.mockImplementation((callback) => callback(manager));
   const dataSource = { manager };
   const socialService = {
     getState: jest.fn().mockResolvedValue({
+      type: 'apple',
       nonce: 'nonce-1',
       redirectUrl: 'https://omnibox.pro/callback',
     }),
+    claimRegistrationInvite: jest.fn().mockResolvedValue('000018'),
     updateState: jest.fn().mockResolvedValue(undefined),
     getValidUsername: jest.fn().mockResolvedValue('alice'),
     formatName: jest.fn().mockReturnValue('alice'),
@@ -51,11 +57,23 @@ function build() {
     { t: (key: string) => key } as never,
     socialService as never,
   );
-  return { service, manager, userService };
+  return { service, manager, userService, socialService };
 }
 
 describe('AppleService new-user registration namespace', () => {
   afterEach(() => jest.restoreAllMocks());
+
+  it('keeps the invite available when Apple rejects the token', async () => {
+    const { service, manager, socialService } = build();
+    jest
+      .mocked(appleSignin.verifyIdToken)
+      .mockRejectedValueOnce(new Error('Invalid token'));
+    await expect(
+      service.handleCallback('invalid', 'state-1', undefined, '', 'zh'),
+    ).rejects.toThrow();
+    expect(socialService.claimRegistrationInvite).not.toHaveBeenCalled();
+    expect(manager.transaction).not.toHaveBeenCalled();
+  });
 
   it('records the personal namespace on a web sign-up', async () => {
     const { service, manager } = build();
@@ -69,6 +87,10 @@ describe('AppleService new-user registration namespace', () => {
       service.handleCallback('id-token', 'state-1', undefined, '', 'zh'),
     ).resolves.toMatchObject({ id: 'user-1' });
 
+    expect(manager.query).toHaveBeenCalledWith(
+      "SELECT set_config('omnibox.registration_invite_code', $1, true)",
+      ['000018'],
+    );
     expect(manager.update).toHaveBeenCalledWith(expect.anything(), 'user-1', {
       registrationNamespaceId: 'ns-1',
     });
@@ -90,9 +112,14 @@ describe('AppleService new-user registration namespace', () => {
         'alice',
         undefined,
         'zh',
+        '000018',
       ),
     ).resolves.toMatchObject({ id: 'user-1' });
 
+    expect(manager.query).toHaveBeenCalledWith(
+      "SELECT set_config('omnibox.registration_invite_code', $1, true)",
+      ['000018'],
+    );
     expect(manager.update).toHaveBeenCalledWith(expect.anything(), 'user-1', {
       registrationNamespaceId: 'ns-1',
     });
@@ -115,5 +142,6 @@ describe('AppleService new-user registration namespace', () => {
       service.handleCallback('id-token', 'state-1', undefined, '', 'zh'),
     ).resolves.toMatchObject({ id: 'user-old' });
     expect(manager.update).not.toHaveBeenCalled();
+    expect(manager.query).not.toHaveBeenCalled();
   });
 });

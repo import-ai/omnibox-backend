@@ -25,6 +25,31 @@ async function verifyConsumption(first: CacheService, second = first) {
   expect(await second.consume('/codes', 'expired')).toBe(false);
 }
 
+async function verifyClaims(first: CacheService, second = first) {
+  const expiresAt = Date.now() + 60_000;
+  const contenders = ['first', 'second', 'third'];
+  const results = await Promise.all(
+    contenders.map((owner, index) =>
+      (index % 2 ? first : second).claim('/state', 'shared', owner, expiresAt),
+    ),
+  );
+  expect(results.filter(Boolean)).toHaveLength(1);
+  const winner = contenders[results.indexOf(true)];
+  expect(await second.claim('/state', 'shared', winner, expiresAt)).toBe(true);
+  expect(await second.claim('/state', 'shared', 'other', expiresAt)).toBe(
+    false,
+  );
+  expect(await first.claim('/state', 'expired', winner, Date.now() - 1)).toBe(
+    false,
+  );
+}
+
+it('atomically assigns an owner to a memory entry', async () => {
+  await verifyClaims(
+    createService(new Keyv({ store: new AtomicMemoryCache() })),
+  );
+});
+
 it('atomically consumes memory entries and rejects failed deletions', async () => {
   const store = new Keyv({ store: new AtomicMemoryCache() });
   const service = createService(store);
@@ -54,5 +79,8 @@ describe('shared Redis consumption', () => {
   });
   it('allows only one winner across independent Redis connections', async () => {
     await verifyConsumption(createService(stores[0]), createService(stores[1]));
+  });
+  it('keeps the first claim across Redis connections and permits same-owner retries', async () => {
+    await verifyClaims(createService(stores[0]), createService(stores[1]));
   });
 });

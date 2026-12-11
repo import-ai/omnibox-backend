@@ -16,6 +16,7 @@ export interface UserSocialState {
   expiresIn: number;
   nonce?: string;
   deviceTokenHash?: string;
+  registrationInviteCode?: string;
   userInfo?: WechatCheckResponseDto['user'];
   redirectUrl?: string;
 }
@@ -26,6 +27,7 @@ const ALL_CJK_PATTERN =
 @Injectable()
 export class SocialService {
   private readonly namespace = '/social/states';
+  private readonly inviteClaims = '/social/registration-invites';
   private readonly minUsernameLength = 2;
   private readonly maxUsernameLength = 32;
 
@@ -47,6 +49,7 @@ export class SocialService {
     prefix: string = '',
     nonce: string = '',
     redirectUrl?: string,
+    registrationInviteCode?: string,
   ): Promise<string> {
     const key = `${prefix ? prefix + '_' : ''}${generateId()}`;
     const expiresIn = 5 * 60 * 1000; // Expires in 5 minutes
@@ -57,6 +60,7 @@ export class SocialService {
         type,
         nonce,
         redirectUrl,
+        registrationInviteCode,
         createdAt: Date.now(),
         expiresIn,
       },
@@ -67,6 +71,28 @@ export class SocialService {
 
   async getState(state: string) {
     return await this.cacheService.get<UserSocialState>(this.namespace, state);
+  }
+
+  async claimRegistrationInvite(
+    state: string,
+    info: UserSocialState,
+    providerId: string,
+  ) {
+    if (!info.registrationInviteCode) return undefined;
+    const claimed = await this.cacheService.claim(
+      this.inviteClaims,
+      state,
+      providerId,
+      info.createdAt + info.expiresIn,
+    );
+    if (!claimed) {
+      throw new AppException(
+        this.i18n.t('auth.errors.invalidStateIdentifier'),
+        'INVALID_STATE_IDENTIFIER',
+        HttpStatus.UNAUTHORIZED,
+      );
+    }
+    return info.registrationInviteCode;
   }
 
   async deleteState(state: string) {

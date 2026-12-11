@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Request, Response } from 'express';
 import { AuthService } from 'omniboxd/auth/auth.service';
 import { Public } from 'omniboxd/auth/decorators/public.auth.decorator';
+import { RegistrationInviteCode } from 'omniboxd/auth/registration-invite-code';
 import { SocialController } from 'omniboxd/auth/social.controller';
 import {
   WechatService,
@@ -36,6 +37,7 @@ export class WechatController extends SocialController {
     @Query('h5_redirect') h5Redirect?: string,
     @Query('redirect') redirect?: string,
     @Query('device_token') deviceToken?: string,
+    @RegistrationInviteCode() inviteCode?: string,
   ) {
     const finalSource = source || (isH5 ? 'h5' : 'web');
     return this.wechatService.authUrl(
@@ -43,6 +45,7 @@ export class WechatController extends SocialController {
       h5Redirect,
       redirect,
       deviceToken,
+      inviteCode,
     );
   }
 
@@ -94,8 +97,14 @@ export class WechatController extends SocialController {
     @Body('code') code: string,
     @Body('source') source?: string,
     @Body('lang') lang?: string,
+    @RegistrationInviteCode() inviteCode?: string,
   ) {
-    const loginData = await this.wechatService.nativeLogin(code, source, lang);
+    const loginData = await this.wechatService.nativeLogin(
+      code,
+      source,
+      lang,
+      inviteCode,
+    );
 
     if (loginData && loginData.access_token) {
       setSessionCookie(
@@ -126,8 +135,13 @@ export class WechatController extends SocialController {
     @Res() res: Response,
     @Body('code') code: string,
     @Body('lang') lang?: string,
+    @RegistrationInviteCode() inviteCode?: string,
   ) {
-    const loginData = await this.wechatService.miniProgramLogin(code, lang);
+    const loginData = await this.wechatService.miniProgramLogin(
+      code,
+      lang,
+      inviteCode,
+    );
 
     if (loginData && loginData.access_token) {
       setSessionCookie(
@@ -143,8 +157,11 @@ export class WechatController extends SocialController {
 
   @Public()
   @Get('qrcode')
-  getQrCode(@Query('redirect') redirect?: string) {
-    return this.wechatService.getQrCodeParams(redirect);
+  getQrCode(
+    @Query('redirect') redirect?: string,
+    @RegistrationInviteCode() inviteCode?: string,
+  ) {
+    return this.wechatService.getQrCodeParams(redirect, inviteCode);
   }
 
   @Public()

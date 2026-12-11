@@ -194,7 +194,11 @@ describe('GoogleService', () => {
     const namespaceService = {
       createUserNamespace: jest.fn().mockResolvedValue({ id: 'ns-1' }),
     };
-    const manager = { transaction: jest.fn(), update: jest.fn() };
+    const manager = {
+      transaction: jest.fn(),
+      update: jest.fn(),
+      query: jest.fn(),
+    };
     manager.transaction.mockImplementation((callback) => callback(manager));
     const dataSource = { manager };
     const socialService = {
@@ -219,13 +223,17 @@ describe('GoogleService', () => {
     );
 
     await expect(
-      service.handleMobileCallback('id-token'),
+      service.handleMobileCallback('id-token', undefined, 'zh', '000018'),
     ).resolves.toMatchObject({
       id: 'user-1',
       is_new_user: true,
       access_token: 'jwt-1',
     });
     expect(namespaceService.createUserNamespace).toHaveBeenCalledTimes(1);
+    expect(manager.query).toHaveBeenCalledWith(
+      "SELECT set_config('omnibox.registration_invite_code', $1, true)",
+      ['000018'],
+    );
     expect(manager.update).toHaveBeenCalledWith(expect.anything(), 'user-1', {
       registrationNamespaceId: 'ns-1',
     });
@@ -255,12 +263,18 @@ describe('GoogleService', () => {
     const namespaceService = {
       createUserNamespace: jest.fn().mockResolvedValue({ id: 'ns-1' }),
     };
-    const manager = { transaction: jest.fn(), update: jest.fn() };
+    const manager = {
+      transaction: jest.fn(),
+      update: jest.fn(),
+      query: jest.fn(),
+    };
     manager.transaction.mockImplementation((callback) => callback(manager));
     const socialService = {
       getState: jest.fn().mockResolvedValue({
+        type: 'google',
         redirectUrl: 'https://omnibox.pro/callback',
       }),
+      claimRegistrationInvite: jest.fn().mockResolvedValue('000018'),
       updateState: jest.fn().mockResolvedValue(undefined),
       getValidUsername: jest.fn().mockResolvedValue('alice'),
     };
@@ -285,6 +299,10 @@ describe('GoogleService', () => {
     await expect(
       service.handleCallback('code-1', 'state-1', '', 'zh'),
     ).resolves.toMatchObject({ id: 'user-1' });
+    expect(manager.query).toHaveBeenCalledWith(
+      "SELECT set_config('omnibox.registration_invite_code', $1, true)",
+      ['000018'],
+    );
     expect(manager.update).toHaveBeenCalledWith(expect.anything(), 'user-1', {
       registrationNamespaceId: 'ns-1',
     });
@@ -305,12 +323,18 @@ describe('GoogleService', () => {
         username: 'old',
       }),
     };
-    const manager = { transaction: jest.fn(), update: jest.fn() };
+    const manager = {
+      transaction: jest.fn(),
+      update: jest.fn(),
+      query: jest.fn(),
+    };
     manager.transaction.mockImplementation((callback) => callback(manager));
     const socialService = {
       getState: jest.fn().mockResolvedValue({
+        type: 'google',
         redirectUrl: 'https://omnibox.pro/callback',
       }),
+      claimRegistrationInvite: jest.fn().mockResolvedValue('000018'),
       updateState: jest.fn().mockResolvedValue(undefined),
     };
     const service = new GoogleService(
@@ -335,5 +359,6 @@ describe('GoogleService', () => {
       service.handleCallback('code-1', 'state-1', '', 'zh'),
     ).resolves.toMatchObject({ id: 'user-old' });
     expect(manager.update).not.toHaveBeenCalled();
+    expect(manager.query).not.toHaveBeenCalled();
   });
 });

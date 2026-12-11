@@ -2,7 +2,9 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
+import type { APIKey } from 'omniboxd/api-key/api-key.entity';
 import { BaseApp } from 'omniboxd/applications/apps/base-app';
+import { BotBase } from 'omniboxd/applications/apps/bot-base';
 import { QQBot } from 'omniboxd/applications/apps/qq-bot';
 import { TelegramBot } from 'omniboxd/applications/apps/telegram-bot';
 import { WechatBot } from 'omniboxd/applications/apps/wechat-bot';
@@ -20,7 +22,8 @@ export interface FindAllOptions {
 
 @Injectable()
 export class ApplicationsService {
-  private readonly apps: Record<string, BaseApp> = {};
+  private readonly registeredApps: Record<string, BaseApp>;
+  private readonly apps: Record<string, BaseApp>;
 
   constructor(
     @InjectRepository(Applications)
@@ -44,21 +47,18 @@ export class ApplicationsService {
             .map((id) => id.trim())
             .filter((id) => id.length > 0);
 
-    if (this.isAppEnabled(WechatBot.appId, enabledAppIds)) {
-      this.apps[WechatBot.appId] = this.wechatBot;
-    }
-    if (this.isAppEnabled(QQBot.appId, enabledAppIds)) {
-      this.apps[QQBot.appId] = this.qqBot;
-    }
-    if (this.isAppEnabled(WechatClaw.appId, enabledAppIds)) {
-      this.apps[WechatClaw.appId] = this.wechatClaw;
-    }
-    if (this.isAppEnabled(WechatOaBot.appId, enabledAppIds)) {
-      this.apps[WechatOaBot.appId] = this.wechatOaBot;
-    }
-    if (this.isAppEnabled(TelegramBot.appId, enabledAppIds)) {
-      this.apps[TelegramBot.appId] = this.telegramBot;
-    }
+    this.registeredApps = {
+      [WechatBot.appId]: this.wechatBot,
+      [QQBot.appId]: this.qqBot,
+      [WechatClaw.appId]: this.wechatClaw,
+      [WechatOaBot.appId]: this.wechatOaBot,
+      [TelegramBot.appId]: this.telegramBot,
+    };
+    this.apps = Object.fromEntries(
+      Object.entries(this.registeredApps).filter(([appId]) =>
+        this.isAppEnabled(appId, enabledAppIds),
+      ),
+    );
   }
 
   private isAppEnabled(appId: string, enabledAppIds: string[] | null): boolean {
@@ -68,6 +68,21 @@ export class ApplicationsService {
       return true;
     }
     return enabledAppIds.includes(appId);
+  }
+
+  async isBotApiKey(apiKey: Pick<APIKey, 'id' | 'userId' | 'namespaceId'>) {
+    const applications = await this.applicationsRepository.find({
+      select: { appId: true },
+      where: {
+        apiKeyId: apiKey.id,
+        userId: apiKey.userId,
+        namespaceId: apiKey.namespaceId,
+      },
+    });
+
+    return applications.some(
+      ({ appId }) => this.registeredApps[appId] instanceof BotBase,
+    );
   }
 
   async findOne(

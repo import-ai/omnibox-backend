@@ -2,6 +2,7 @@ import {
   APIKeyPermissionTarget,
   APIKeyPermissionType,
 } from 'omniboxd/api-key/api-key.entity';
+import { Applications } from 'omniboxd/applications/applications.entity';
 import { ResourceDto } from 'omniboxd/namespace-resources/dto/resource.dto';
 import { uploadLanguageDatasets } from 'omniboxd/namespace-resources/file-resources.e2e-spec';
 import {
@@ -187,33 +188,70 @@ describe('OpenResourcesController (e2e)', () => {
         .expect(400);
     });
 
-    it('create_resource_with_tags', async () => {
-      const resourceData = {
-        content: 'Minimal content for the resource #tag1 #tag2',
-      };
-
-      const response = await client
-        .request()
-        .post('/open/api/v1/resources')
-        .set('Authorization', `Bearer ${apiKeyValue}`)
-        .send(resourceData)
-        .expect(201);
-
-      expect(response.body).toHaveProperty('id');
-      expect(typeof response.body.id).toBe('string');
-      expect(response.body).toHaveProperty('name');
-
-      const resourceId = response.body.id;
-
-      const resourceResponse = await client
-        .get(
-          `/api/v1/namespaces/${client.namespace.id}/resources/${resourceId}`,
+    it('only tags document content for bound chatbots', async () => {
+      const application = await client
+        .post(
+          `/api/v1/namespaces/${client.namespace.id}/applications/wechat_bot`,
         )
-        .send()
-        .expect(200);
+        .expect(201);
+      const binding = await client
+        .post('/internal/api/v1/applications/wechat_bot/callback')
+        .send({ key: application.body.attrs.key })
+        .expect(201);
+      const botKey: string = binding.body.api_key.value;
 
-      const resource: ResourceDto = resourceResponse.body;
-      expect(resource.tags).toHaveLength(2);
+      const content = 'Resource content #tag1 #tag2';
+      const cases = [
+        { name: 'Ordinary API key', key: apiKeyValue, skip: false, tags: [] },
+        {
+          name: 'Chatbot with automatic tags',
+          key: botKey,
+          skip: false,
+          tags: ['tag1', 'tag2'],
+        },
+        {
+          name: 'Chatbot with tagging disabled',
+          key: botKey,
+          skip: true,
+          tags: [],
+        },
+        {
+          name: 'Legacy chatbot binding',
+          key: botKey,
+          skip: false,
+          tags: ['tag1', 'tag2'],
+          legacy: true,
+        },
+      ];
+
+      for (const { name, key, skip, tags, legacy } of cases) {
+        if (legacy) {
+          await client.app
+            .get(DataSource)
+            .getRepository(Applications)
+            .update(application.body.id, { boundAt: null });
+        }
+        const response = await client
+          .request()
+          .post('/open/api/v1/resources')
+          .set('Authorization', `Bearer ${key}`)
+          .send({
+            name,
+            content,
+            skip_parsing_tags_from_content: skip,
+          })
+          .expect(201);
+
+        const resourceResponse = await client
+          .get(
+            `/api/v1/namespaces/${client.namespace.id}/resources/${response.body.id}`,
+          )
+          .expect(200);
+
+        const resource: ResourceDto = resourceResponse.body;
+        expect(resource.content).toBe(content);
+        expect(resource.tags.map(({ name }) => name).sort()).toEqual(tags);
+      }
     });
 
     it('should create a resource with tag names', async () => {
@@ -225,7 +263,7 @@ describe('OpenResourcesController (e2e)', () => {
         .set('Authorization', `Bearer ${apiKeyValue}`)
         .send({
           name: 'Open Create With Tag Names',
-          content: 'Open create tag names content',
+          content: 'Open create tag names content #ignored-inline-tag',
           tag_names: tagNames,
         })
         .expect(201);
@@ -236,9 +274,11 @@ describe('OpenResourcesController (e2e)', () => {
         .set('Authorization', `Bearer ${readOnlyApiKeyValue}`)
         .expect(200);
 
-      expect(resourceResponse.body.tags.map((tag: any) => tag.name)).toEqual(
-        expect.arrayContaining(tagNames),
-      );
+      expect(
+        (resourceResponse.body as ResourceDto).tags
+          .map(({ name }) => name)
+          .sort(),
+      ).toEqual(tagNames);
     });
 
     it('should reject empty tag names when creating a resource', async () => {

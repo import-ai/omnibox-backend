@@ -1,10 +1,11 @@
-import { instanceToPlain } from 'class-transformer';
+import { instanceToPlain, plainToInstance } from 'class-transformer';
 import { I18nService } from 'nestjs-i18n';
 import { OpenAPIQuotaService } from 'omniboxd/open-api/open-api-quota.service';
 import { UserService } from 'omniboxd/user/user.service';
 
 import { CurrentInfoService } from './current-info.service';
 import { NamespaceTier } from './dto/namespace-tier.enum';
+import { NamespaceUsageDto } from './dto/namespace-usage.dto';
 import { NamespacesService } from './namespaces.service';
 import { NamespacesQuotaService } from './namespaces-quota.service';
 
@@ -106,6 +107,56 @@ describe('CurrentInfoService', () => {
       'namespace-id',
       usage,
     );
+    const httpBody = JSON.parse(JSON.stringify(instanceToPlain(result)));
+    expect(httpBody.namespace_usage).not.toHaveProperty('basic');
+    expect(httpBody.namespace_usage).not.toHaveProperty('premium');
+  });
+
+  it('passes the subscription validity through to the wire payload', async () => {
+    namespacesService.getMemberByUserId.mockResolvedValue({ id: 'member-id' });
+    namespacesService.getNamespace.mockResolvedValue({
+      id: 'namespace-id',
+      name: 'Workspace',
+      maxRunningTasks: '3',
+      rootResourceId: 'root-id',
+      createdAt: new Date('2026-01-01T00:00:00Z'),
+      updatedAt: new Date('2026-01-02T00:00:00Z'),
+    });
+    userService.find.mockResolvedValue({
+      id: 'user-id',
+      username: 'User',
+      email: 'user@example.com',
+      createdAt: new Date('2026-01-01T00:00:00Z'),
+      updatedAt: new Date('2026-01-02T00:00:00Z'),
+    });
+    const usage = plainToInstance(
+      NamespaceUsageDto,
+      {
+        storage_quota: 100,
+        basic: { expired: false, expire_date: '2099-01-20T00:00:00.000Z' },
+        premium: { expired: true, expire_date: '2026-10-01T00:00:00.000Z' },
+      },
+      { exposeDefaultValues: true },
+    );
+    namespacesQuotaService.getNamespaceUsage.mockResolvedValue(usage);
+    namespacesQuotaService.getNamespaceTier.mockResolvedValue(
+      NamespaceTier.PREMIUM,
+    );
+    openAPIQuotaService.getQuotaStatus.mockResolvedValue({
+      limit: 1000,
+      used: 12,
+      remaining: 988,
+      resetAt: null,
+    });
+
+    const result = await service.getCurrentInfo('user-id', 'namespace-id');
+
+    expect(instanceToPlain(result)).toMatchObject({
+      namespace_usage: {
+        basic: { expired: false, expire_date: '2099-01-20T00:00:00.000Z' },
+        premium: { expired: true, expire_date: '2026-10-01T00:00:00.000Z' },
+      },
+    });
   });
 
   it('rejects users outside the namespace before loading namespace data', async () => {

@@ -1,4 +1,12 @@
-import { Expose } from 'class-transformer';
+import { Expose, Type } from 'class-transformer';
+
+export class NamespaceSubscriptionValidityDto {
+  @Expose()
+  expired: boolean;
+
+  @Expose({ name: 'expire_date' })
+  expireDate: string | null;
+}
 
 export class NamespaceUsageDto {
   @Expose({ name: 'storage_quota' })
@@ -45,4 +53,12 @@ export class NamespaceUsageDto {
 
   @Expose({ name: 'agent_credits_total' })
   agentCreditsTotal: number = 0;
+
+  @Expose()
+  @Type(() => NamespaceSubscriptionValidityDto)
+  basic?: NamespaceSubscriptionValidityDto;
+
+  @Expose()
+  @Type(() => NamespaceSubscriptionValidityDto)
+  premium?: NamespaceSubscriptionValidityDto;
 }

@@ -191,12 +191,7 @@ describe('AuthService sign-up namespace', () => {
       username: 'old',
     });
 
-    const result = await service.verifyOTP(
-      'alice@example.com',
-      '123456',
-      'zh',
-      '000002',
-    );
+    const result = await service.verifyOTP('alice@example.com', '123456', 'zh');
 
     expect(result).toMatchObject({ id: 'user-old', is_new_user: false });
     expect((result as { namespace_id?: string }).namespace_id).toBeUndefined();
@@ -226,23 +221,49 @@ describe('AuthService sign-up namespace', () => {
 describe('registration invite context', () => {
   const sql = "SELECT set_config('omnibox.registration_invite_code', $1, true)";
 
-  it('uses the code attached to the verified challenge, before inserting the account', async () => {
-    const { service, manager, otpService, userService } = build();
-    otpService.verifyOtp.mockResolvedValue({
-      contact: 'alice@example.com',
-      registrationInviteCode: '000003',
+  describe.each([
+    ['verifyOTP', 'alice@example.com', 'create'],
+    ['verifyPhoneOTP', '+8613800000000', 'createUserWithPhone'],
+  ] as const)('%s', (verify, contact, createUser) => {
+    async function register(registrationInviteCode?: string) {
+      const { service, manager, otpService, userService } = build();
+      otpService.verifyOtp.mockResolvedValue({
+        contact,
+        registrationInviteCode,
+      });
+      const result = await Reflect.apply(service[verify], service, [
+        contact,
+        '654321',
+        'en',
+        '000004',
+      ]);
+      expect(result).toMatchObject({ is_new_user: true });
+      return { manager, create: userService[createUser] };
+    }
+
+    it('ignores a verification-time invite when the challenge has no invite', async () => {
+      const { manager } = await register();
+      expect(manager.query).not.toHaveBeenCalled();
     });
-    await service.verifyOTP('alice@example.com', '654321', 'en', '000099');
-    expect(manager.query).toHaveBeenCalledWith(sql, ['000003']);
-    expect(manager.query.mock.invocationCallOrder[0]).toBeLessThan(
-      userService.create.mock.invocationCallOrder[0],
-    );
+
+    it('uses only the challenge invite before inserting the account', async () => {
+      const { manager, create } = await register('000003');
+      expect(manager.query).toHaveBeenCalledTimes(1);
+      expect(manager.query).toHaveBeenCalledWith(sql, ['000003']);
+      expect(manager.query.mock.invocationCallOrder[0]).toBeLessThan(
+        create.mock.invocationCallOrder[0],
+      );
+    });
   });
 
-  it('takes a preselected code on a direct phone signup', async () => {
-    const { service, manager } = build();
-    await service.verifyPhoneOTP('+8613800000000', '654321', 'en', '000004');
-    expect(manager.query).toHaveBeenCalledWith(sql, ['000004']);
+  it('creates the account without attribution when the email link challenge has no invite', async () => {
+    const { service, manager, otpService } = build();
+    otpService.verifyMagicToken.mockResolvedValue({
+      contact: 'alice@example.com',
+    });
+    const result = await service.verifyMagicLink('signed-token');
+    expect(result).toMatchObject({ is_new_user: true });
+    expect(manager.query).not.toHaveBeenCalled();
   });
 
   it('uses the original email challenge on another device', async () => {
@@ -259,7 +280,7 @@ describe('registration invite context', () => {
     const { service, manager, otpService } = build();
     otpService.verifyOtp.mockRejectedValue(new Error('Invalid OTP'));
     await expect(
-      service.verifyOTP('alice@example.com', '654321', 'en', '000001'),
+      service.verifyOTP('alice@example.com', '654321', 'en'),
     ).rejects.toThrow('Invalid OTP');
     expect(manager.transaction).not.toHaveBeenCalled();
   });

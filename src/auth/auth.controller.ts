@@ -157,13 +157,11 @@ export class AuthController {
     @Request() req,
     @Res() res: Response,
     @Body('lang') lang?: string,
-    @RegistrationInviteCode() inviteCode?: string,
   ) {
     const authData = await this.authService.verifyOTP(
       dto.email,
       dto.code,
       lang,
-      inviteCode,
     );
 
     setSessionCookie(
@@ -228,13 +226,11 @@ export class AuthController {
     @Request() req,
     @Res() res: Response,
     @Body('lang') lang?: string,
-    @RegistrationInviteCode() inviteCode?: string,
   ) {
     const authData = await this.authService.verifyPhoneOTP(
       dto.phone,
       dto.code,
       lang,
-      inviteCode,
     );
 
     setSessionCookie(

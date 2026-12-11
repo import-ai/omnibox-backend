@@ -161,18 +161,13 @@ export class AuthService {
   /**
    * Verify OTP and complete registration or login
    */
-  async verifyOTP(
-    email: string,
-    code: string,
-    lang?: string,
-    inviteCode?: string,
-  ) {
+  async verifyOTP(email: string, code: string, lang?: string) {
     // Verify the OTP code
     const verified = await this.otpService.verifyOtp(email, code);
     return this.handleAuthenticationOrRegistration(
       email,
       lang,
-      verified.registrationInviteCode ?? inviteCode,
+      verified.registrationInviteCode,
     );
   }
 
@@ -313,18 +308,13 @@ export class AuthService {
   /**
    * Verify phone OTP and complete registration or login
    */
-  async verifyPhoneOTP(
-    phone: string,
-    code: string,
-    lang?: string,
-    inviteCode?: string,
-  ) {
+  async verifyPhoneOTP(phone: string, code: string, lang?: string) {
     // Verify the OTP code
     const verified = await this.otpService.verifyOtp(phone, code);
     return this.handlePhoneAuthenticationOrRegistration(
       phone,
       lang,
-      verified.registrationInviteCode ?? inviteCode,
+      verified.registrationInviteCode,
     );
   }
 

@@ -8,6 +8,7 @@ import { SocialService } from 'omniboxd/auth/social.service';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { NamespacesService } from 'omniboxd/namespaces/namespaces.service';
 import { CreateUserBindingDto } from 'omniboxd/user/dto/create-user-binding.dto';
+import { User } from 'omniboxd/user/entities/user.entity';
 import { UserService } from 'omniboxd/user/user.service';
 import { transaction } from 'omniboxd/utils/transaction-utils';
 import { DataSource } from 'typeorm';
@@ -373,12 +374,15 @@ export class WechatService {
         } as CreateUserBindingDto,
         manager,
       );
-      await this.namespaceService.createUserNamespace(
+      const namespace = await this.namespaceService.createUserNamespace(
         wechatUser.id,
         wechatUser.username,
         tx,
         lang,
       );
+      await manager.update(User, wechatUser.id, {
+        registrationNamespaceId: namespace.id,
+      });
       const returnValue = {
         id: wechatUser.id,
         access_token: this.jwtService.sign({
@@ -499,12 +503,15 @@ export class WechatService {
         } as CreateUserBindingDto,
         manager,
       );
-      await this.namespaceService.createUserNamespace(
+      const namespace = await this.namespaceService.createUserNamespace(
         createdUser.id,
         createdUser.username,
         tx,
         lang,
       );
+      await manager.update(User, createdUser.id, {
+        registrationNamespaceId: namespace.id,
+      });
       return {
         id: createdUser.id,
         is_new_user: true,
@@ -772,12 +779,15 @@ export class WechatService {
         } as CreateUserBindingDto,
         manager,
       );
-      await this.namespaceService.createUserNamespace(
+      const namespace = await this.namespaceService.createUserNamespace(
         wechatUser.id,
         wechatUser.username,
         tx,
         lang,
       );
+      await manager.update(User, wechatUser.id, {
+        registrationNamespaceId: namespace.id,
+      });
       return {
         id: wechatUser.id,
         username: wechatUser.username,

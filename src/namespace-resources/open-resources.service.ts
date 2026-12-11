@@ -112,6 +112,7 @@ export class OpenResourcesService {
     rootResourceId: APIKeyResourceScopeInput,
     userId: string,
     data: OpenCreateResourceRequestDto,
+    allowContentTags = false,
   ): Promise<{ id: string; name: string }> {
     const resourceType = data.resourceType ?? ResourceType.DOC;
 
@@ -145,8 +146,12 @@ export class OpenResourcesService {
       userId,
     );
 
+    const parseContentTags =
+      resourceType === ResourceType.DOC &&
+      allowContentTags &&
+      !data.skipParsingTagsFromContent;
     let tagIds = await this.resolveTagNames(namespaceId, data.tagNames);
-    if (resourceType === ResourceType.DOC && !data.skipParsingTagsFromContent) {
+    if (parseContentTags) {
       const hashtagNames = parseHashtags(data.content || '');
       if (hashtagNames.length > 0) {
         const hashtagIds = await this.tagService.getOrCreateTagsByNames(
@@ -184,7 +189,7 @@ export class OpenResourcesService {
           { content: data.content || '' },
         );
       }
-      if (!data.skipParsingTagsFromContent && isEmpty(newResource.tagIds)) {
+      if (parseContentTags && isEmpty(newResource.tagIds)) {
         await this.wizardTaskService.emitExtractTagsTask(
           userId,
           newResource.id,

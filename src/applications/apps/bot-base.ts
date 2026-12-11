@@ -16,6 +16,49 @@ import { Repository } from 'typeorm';
 
 export interface BotCallbackRequestDto {
   key: string;
+  /** Binding session sent by the bot; kept in attrs after the binding. */
+  session_key?: string;
+  [key: string]: any;
+}
+
+const BINDING_IDENTITY_FIELDS = [
+  'primary_key',
+  'account_id',
+  'openid',
+] as const;
+
+function isNonEmptyIdentity(value: unknown): boolean {
+  if (typeof value === 'string') {
+    return value.length > 0;
+  }
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+/**
+ * A retried callback is the same binding only when it identifies the same
+ * account: at least one identity field must be present in both the retry and
+ * the stored attrs, and every field present in both must match.
+ */
+function bindingIdentityMatches(
+  retry: Record<string, any>,
+  attrs: Record<string, any> | null | undefined,
+): boolean {
+  if (!attrs) {
+    return false;
+  }
+  let shared = 0;
+  for (const field of BINDING_IDENTITY_FIELDS) {
+    const retryValue = retry[field];
+    const storedValue = attrs[field];
+    if (!isNonEmptyIdentity(retryValue) || !isNonEmptyIdentity(storedValue)) {
+      continue;
+    }
+    if (retryValue !== storedValue) {
+      return false;
+    }
+    shared += 1;
+  }
+  return shared > 0;
 }
 
 export interface BotCallbackResponseDto {
@@ -42,6 +85,24 @@ export abstract class BotBase extends BaseApp {
       .createQueryBuilder()
       .where('app_id = :appId', { appId: constructor.appId })
       .andWhere("attrs->>'key' = :key", { key })
+      .getOne();
+  }
+
+  /**
+   * The bound application of a binding session. The first successful callback
+   * removes `attrs.key`, so a retried callback (the bot may have failed to
+   * write its KV after the backend commit) can only be matched by the
+   * `session_key` that the callback kept.
+   */
+  async getApplicationBySessionKey(
+    sessionKey: string,
+  ): Promise<Applications | null> {
+    const constructor = this.constructor as typeof BaseApp;
+
+    return await this.applicationsRepository
+      .createQueryBuilder()
+      .where('app_id = :appId', { appId: constructor.appId })
+      .andWhere("attrs->>'session_key' = :sessionKey", { sessionKey })
       .getOne();
   }
 
@@ -95,6 +156,23 @@ export abstract class BotBase extends BaseApp {
     const entity = await this.getApplicationByKey(key);
 
     if (!entity) {
+      // Idempotent retry of a callback that already bound this session: the
+      // bot lost its KV write after the backend commit and is retrying with
+      // the consumed key. The route is deployment-internal; the session_key is
+      // client-visible and only an idempotency key, so the retry must also
+      // identify the account of the original binding. Return the bound
+      // application and its current key instead of failing the binding
+      // permanently.
+      const sessionKey = rest.session_key;
+      if (typeof sessionKey === 'string' && sessionKey) {
+        const bound = await this.getApplicationBySessionKey(sessionKey);
+        if (bound?.apiKeyId && bindingIdentityMatches(rest, bound.attrs)) {
+          return {
+            application: ApplicationsResponseDto.fromEntity(bound),
+            api_key: await this.apiKeyService.findOne(bound.apiKeyId),
+          };
+        }
+      }
       const message = this.i18n.t('application.errors.invalidVerifyCode');
       throw new AppException(
         message,

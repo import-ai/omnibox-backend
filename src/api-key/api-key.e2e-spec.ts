@@ -331,6 +331,9 @@ describe('APIKeyController (e2e)', () => {
     await client.delete(`/api/v1/api-keys/${apiKeyId}`).expect(200);
 
     await client.get(`/api/v1/api-keys/${apiKeyId}`).expect(404);
+
+    // A concurrent/duplicate delete cannot reach the notification path twice.
+    await client.delete(`/api/v1/api-keys/${apiKeyId}`).expect(404);
   });
 
   it('should return 404 for non-existent API key (GET)', async () => {

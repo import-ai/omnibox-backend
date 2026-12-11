@@ -101,7 +101,7 @@ export class OpenCreateResourceRequestDto {
   attrs?: Record<string, any>;
 
   @ApiPropertyOptional({
-    description: 'Skip automatic parsing of hashtags from content',
+    description: 'Skip automatic tagging from content for chatbot integrations',
     example: false,
   })
   @Expose({ name: 'skip_parsing_tags_from_content' })

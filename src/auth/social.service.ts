@@ -66,10 +66,6 @@ export class SocialService {
       },
       expiresIn,
     );
-    if (registrationInviteCode) {
-      // The state also serves browser polling and can outlive its first callback.
-      await this.cacheService.set(this.inviteClaims, key, true, expiresIn);
-    }
     return key;
   }
 
@@ -83,18 +79,13 @@ export class SocialService {
     providerId: string,
   ) {
     if (!info.registrationInviteCode) return undefined;
-    const ttl = info.expiresIn - (Date.now() - info.createdAt);
-    const ownerKey = state + '/owner';
-    // Reuse the original intent when the verified identity retries a failed signup.
-    if (
-      ttl > 0 &&
-      (await this.cacheService.consume(this.inviteClaims, state))
-    ) {
-      await this.cacheService.set(this.inviteClaims, ownerKey, providerId, ttl);
-    } else if (
-      ttl <= 0 ||
-      (await this.cacheService.get(this.inviteClaims, ownerKey)) !== providerId
-    ) {
+    const claimed = await this.cacheService.claim(
+      this.inviteClaims,
+      state,
+      providerId,
+      info.createdAt + info.expiresIn,
+    );
+    if (!claimed) {
       throw new AppException(
         this.i18n.t('auth.errors.invalidStateIdentifier'),
         'INVALID_STATE_IDENTIFIER',

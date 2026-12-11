@@ -1,5 +1,9 @@
+import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
+import { createCache } from 'cache-manager';
+import { Keyv } from 'keyv';
 import { I18nService } from 'nestjs-i18n';
+import { AtomicMemoryCache, CacheService } from 'omniboxd/common/cache.service';
 
 import { OtpService } from './otp.service';
 import { parseRegistrationInviteCode } from './registration-invite-code';
@@ -68,7 +72,10 @@ describe('registration invite code transport', () => {
     const social = new SocialService(
       {} as never,
       i18n,
-      buildCache() as never,
+      new CacheService(
+        createCache({ stores: [new Keyv({ store: new AtomicMemoryCache() })] }),
+        new ConfigService({ ENV: 'test' }),
+      ),
       {} as never,
     );
     const a = await social.generateState('weixin', '', '', undefined, '000001');
@@ -77,9 +84,11 @@ describe('registration invite code transport', () => {
     const second = (await social.getState(b))!;
     const callbacks = await Promise.allSettled([
       social.claimRegistrationInvite(a, first, 'alice'),
+      social.claimRegistrationInvite(a, first, 'alice'),
       social.claimRegistrationInvite(a, first, 'bob'),
     ]);
     expect(callbacks).toEqual([
+      { status: 'fulfilled', value: '000001' },
       { status: 'fulfilled', value: '000001' },
       {
         status: 'rejected',

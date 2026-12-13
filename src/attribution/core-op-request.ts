@@ -1,5 +1,8 @@
 const CORE_OP_HTTP_PATTERNS: Readonly<Record<string, readonly RegExp[]>> = {
   POST: [
+    /^\/api\/v1\/namespaces\/[^/]+\/(?:wizard\/)?conversations\/[^/]+\/messages$/,
+    /^\/api\/v1\/namespaces\/[^/]+\/(?:smart|rss)-folders$/,
+    /^\/api\/v1\/namespaces\/[^/]+\/resources\/[^/]+\/revisions\/[^/]+\/restore$/,
     /^\/api\/v1\/namespaces\/[^/]+\/resources$/,
     /^\/api\/v1\/namespaces\/[^/]+\/resources\/[^/]+\/duplicate$/,
     /^\/api\/v1\/namespaces\/[^/]+\/resources\/batch-folder$/,
@@ -23,6 +26,7 @@ const CORE_OP_HTTP_PATTERNS: Readonly<Record<string, readonly RegExp[]>> = {
     /^\/internal\/api\/v1\/namespaces\/[^/]+\/(?:vfs\/)?wizard\/collect\/url$/,
   ],
   PATCH: [
+    /^\/open\/api\/v1\/resources\/[^/]+$/,
     /^\/api\/v1\/namespaces\/[^/]+\/resources\/[^/]+$/,
     /^\/api\/v1\/resources\/[^/]+$/,
   ],

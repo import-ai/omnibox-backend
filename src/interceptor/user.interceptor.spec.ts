@@ -124,6 +124,28 @@ describe('UserInterceptor', () => {
     );
   });
 
+  it.each([
+    [202, 1],
+    [400, 0],
+    [503, 0],
+  ])(
+    'reports message submissions with HTTP %i %i times',
+    (statusCode, count) => {
+      const reportCoreOp = jest.fn();
+      const interceptor = new UserInterceptor({ reportCoreOp } as any);
+      const context = createHttpContext(
+        {
+          method: 'POST',
+          url: '/api/v1/namespaces/ns/wizard/conversations/c/messages?source=web',
+          user: { id: 'user-1' },
+        },
+        { json: jest.fn(), statusCode },
+      );
+      interceptor.intercept(context, { handle: () => of({}) }).subscribe();
+      expect(reportCoreOp).toHaveBeenCalledTimes(count);
+    },
+  );
+
   it('reports core op only once for multi-chunk SSE responses', () => {
     const reportCoreOp = jest.fn();
     const interceptor = new UserInterceptor({ reportCoreOp } as any);
@@ -192,7 +214,7 @@ function createHttpContext(
     user?: { id: string };
     headers?: Record<string, string | string[] | undefined>;
   },
-  response: { json: jest.Mock } = { json: jest.fn() },
+  response: { json: jest.Mock; statusCode?: number } = { json: jest.fn() },
 ): ExecutionContext {
   return {
     getType: () => 'http',

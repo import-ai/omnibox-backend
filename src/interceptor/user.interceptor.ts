@@ -106,6 +106,10 @@ export class UserInterceptor implements NestInterceptor {
           if (!isCoreOp || coreOpReported || !userId) {
             return;
           }
+          const { statusCode } = executionContext.switchToHttp().getResponse();
+          if (statusCode < 200 || statusCode >= 300) {
+            return;
+          }
           coreOpReported = true;
           const rawTraceId = span.spanContext?.().traceId;
           const traceId =

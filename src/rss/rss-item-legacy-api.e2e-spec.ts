@@ -1,3 +1,5 @@
+import 'reflect-metadata';
+
 import { NamespaceUsageDto } from 'omniboxd/namespaces/dto/namespace-usage.dto';
 import { NamespacesQuotaService } from 'omniboxd/namespaces/namespaces-quota.service';
 import { Resource } from 'omniboxd/resources/entities/resource.entity';

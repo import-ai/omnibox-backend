@@ -1,4 +1,4 @@
-import { Controller, Get, Header } from '@nestjs/common';
+import { Controller, Get, Header, Headers } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { readFileSync } from 'fs';
 import { Public } from 'omniboxd/auth/decorators/public.auth.decorator';
@@ -40,8 +40,14 @@ export class OpenSkillController {
   @Public()
   @Header('Content-Type', 'text/markdown; charset=utf-8')
   @Header('Cache-Control', 'no-cache')
-  install(): string {
-    return readFileSync(join(__dirname, 'templates/install.md'), 'utf8');
+  install(@Headers('host') host: string): string {
+    const guide = readFileSync(join(__dirname, 'templates/install.md'), 'utf8');
+    // Never interpolate an arbitrary Host into executable instructions.
+    if (host !== 'test.omnibox.pro') return guide;
+    return guide
+      .replaceAll('www.omnibox.pro', 'test.omnibox.pro')
+      .replaceAll('omnibox.env', 'omnibox-test.env')
+      .replaceAll('omnibox-open-api', 'omnibox-open-api-test');
   }
 
   @Header('Cache-Control', 'no-cache')

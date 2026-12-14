@@ -1,6 +1,8 @@
 # Connect a local Agent to OmniBox
 
 Only proceed when the user requested setup from https://www.omnibox.pro/open/api/v1/install.md.
+Stop if the guide URL does not match the requested origin exactly. Never reuse a key
+from another environment. Use a new, private temporary directory per installation.
 Do not install a CLI. Use Python 3.9+ on macOS/Linux or py -3 on Windows.
 Save the following block as a temporary private file outside any repository, then run it with
 `python3 setup.py start`. Never show secrets, raw responses, environment dumps or traces.
@@ -19,7 +21,7 @@ from pathlib import Path
 origin = "https://www.omnibox.pro"
 folder = Path.home() / ".secrets"
 path = folder / "omnibox.env"
-pending = folder / ".omnibox-pending"
+pending = Path(__file__).with_name(".omnibox-pending")
 name = "OMNIBOX_OPEN_API_KEY"
 pattern = re.compile(r"^\s*(?:export\s+)?OMNIBOX_OPEN_API_KEY\s*=")
 
@@ -36,7 +38,7 @@ def call(route, data=None, key=None):
         return json.load(response)
 
 def write(target, text):
-    with tempfile.NamedTemporaryFile(dir=folder, mode="w", encoding="utf8", delete=False) as tmp:
+    with tempfile.NamedTemporaryFile(dir=target.parent, mode="w", encoding="utf8", delete=False) as tmp:
         tmp.write(text)
     try:
         os.chmod(tmp.name, 0o600)
@@ -86,6 +88,9 @@ def setup():
             key = reply["api_key"]
             if not re.fullmatch(r"[a-zA-Z0-9._-]+", key):
                 raise ValueError()
+            current = path.read_text(encoding="utf8").splitlines() if path.exists() else []
+            if current != lines:
+                sys.exit("Credentials changed during polling. Review the key in Settings before retrying.")
             write(path, "\n".join([x for x in lines if not pattern.match(x)] + [name+"="+key,""]))
             pending.unlink()
             verify(key)

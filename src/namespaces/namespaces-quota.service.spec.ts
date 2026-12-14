@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Span, trace } from '@opentelemetry/api';
 
 import { NamespaceTier } from './dto/namespace-tier.enum';
+import { NamespaceSubscriptionValidityDto } from './dto/namespace-usage.dto';
 import { NamespacesQuotaService } from './namespaces-quota.service';
 
 describe('NamespacesQuotaService', () => {
@@ -51,6 +52,45 @@ describe('NamespacesQuotaService', () => {
     ).resolves.toMatchObject({
       fileUploadSizeLimit: 10 * 1024 * 1024,
     });
+  });
+
+  it('maps the Pro subscription validity to camelCase DTO fields', async () => {
+    const service = createService();
+    jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          storage_quota: 100,
+          basic: { expired: false, expire_date: '2099-01-20T00:00:00.000Z' },
+          premium: { expired: true, expire_date: '2026-10-01T00:00:00.000Z' },
+        }),
+    } as Response);
+
+    const usage = await service.getNamespaceUsage('namespace-id');
+
+    expect(usage.basic).toBeInstanceOf(NamespaceSubscriptionValidityDto);
+    expect(usage.basic).toMatchObject({
+      expired: false,
+      expireDate: '2099-01-20T00:00:00.000Z',
+    });
+    expect(usage.premium).toBeInstanceOf(NamespaceSubscriptionValidityDto);
+    expect(usage.premium).toMatchObject({
+      expired: true,
+      expireDate: '2026-10-01T00:00:00.000Z',
+    });
+  });
+
+  it('leaves the subscription validity undefined for older Pro responses', async () => {
+    const service = createService();
+    jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ storage_quota: 100 }),
+    } as Response);
+
+    const usage = await service.getNamespaceUsage('namespace-id');
+
+    expect(usage.basic).toBeUndefined();
+    expect(usage.premium).toBeUndefined();
   });
 
   it('returns basic when the pro backend is not configured', async () => {

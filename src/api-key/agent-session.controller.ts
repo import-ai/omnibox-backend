@@ -200,6 +200,34 @@ export class AgentSessionController implements OnModuleDestroy {
     };
   }
 
+  @Public()
+  @Post('start/text')
+  @Header('Cache-Control', 'no-store')
+  @Header('Content-Type', 'text/plain; charset=utf-8')
+  async startText(@Req() request: Request) {
+    const { login_url, confirm_code, session_id, poll_token } =
+      await this.start(request);
+    // Keep the opaque request body separate from the two user-visible lines.
+    return (
+      [
+        login_url,
+        confirm_code,
+        JSON.stringify({ session_id, poll_token }),
+      ].join('\n') + '\n'
+    );
+  }
+
+  @Public()
+  @Post('poll/env')
+  @Header('Cache-Control', 'no-store')
+  @Header('Content-Type', 'text/plain; charset=utf-8')
+  async takeEnv(@Body() body: AgentSessionPollDto) {
+    const result = await this.take(body);
+    return 'api_key' in result
+      ? 'OMNIBOX_OPEN_API_KEY=' + result.api_key + '\n'
+      : result.status + '\n';
+  }
+
   @Post('info')
   @Header('Cache-Control', 'no-store')
   async info(@Body() body: AgentSessionInfoDto) {

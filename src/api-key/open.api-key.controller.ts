@@ -1,4 +1,4 @@
-import { Controller, Delete, Get } from '@nestjs/common';
+import { Controller, Delete, Get, Header } from '@nestjs/common';
 import {
   ApiOperation,
   ApiResponse,
@@ -34,6 +34,22 @@ export class OpenAPIKeyController {
   @ApiResponse({ status: 403, description: 'Insufficient permissions' })
   async info(@APIKey() apiKey: APIKeyEntity): Promise<APIKeyInfoResponseDto> {
     return await this.apiKeyService.info(apiKey);
+  }
+
+  @Get('info/summary')
+  @APIKeyAuth()
+  @Header('Cache-Control', 'no-store')
+  async summary(@APIKey() apiKey: APIKeyEntity) {
+    const { namespace, openApiRequestsQuota } =
+      await this.apiKeyService.info(apiKey);
+    const { resource_scope, root_resource_id, permissions } = apiKey.attrs;
+    return {
+      namespace: namespace.name,
+      scope: resource_scope ?? 'resource',
+      root: root_resource_id,
+      permissions,
+      remaining_24h: openApiRequestsQuota?.remaining ?? null,
+    };
   }
 
   @Delete()

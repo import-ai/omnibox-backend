@@ -146,6 +146,25 @@ describe('AgentSessionController', () => {
     expect(await poll()).toEqual({ status: 'consumed' });
   });
 
+  it('returns only the env assignment once and preserves non-success states', async () => {
+    const { controller } = setup();
+    const [link, code, body] = (
+      await controller.startText({ ip: '192.0.2.3' } as Request)
+    )
+      .trim()
+      .split('\n');
+    const proof = JSON.parse(body);
+    expect(link).not.toContain(proof.poll_token);
+    expect(code).toMatch(/^[A-F0-9]{4}-[A-F0-9]{4}$/);
+    expect(await controller.takeEnv(proof)).toBe('pending\n');
+    const { decide, started } = await begin(controller);
+    await decide();
+    expect(await controller.takeEnv(started)).toBe(
+      'OMNIBOX_OPEN_API_KEY=sk-test\n',
+    );
+    expect(await controller.takeEnv(started)).toBe('consumed\n');
+  });
+
   it('keeps approved key deliverable when findOne fails transiently', async () => {
     const { controller, findOne } = setup();
     const { decide, poll } = await begin(controller);

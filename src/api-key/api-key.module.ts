@@ -6,12 +6,13 @@ import { Applications } from 'omniboxd/applications/applications.entity';
 import { NamespacesModule } from 'omniboxd/namespaces/namespaces.module';
 import { PermissionsModule } from 'omniboxd/permissions/permissions.module';
 
+import { AgentSessionController } from './agent-session.controller';
 import { APIKey } from './api-key.entity';
 import { APIKeyOwnerGuard } from './api-key-owner.guard';
 
 @Module({
   providers: [APIKeyService, APIKeyOwnerGuard],
-  controllers: [APIKeyController],
+  controllers: [APIKeyController, AgentSessionController],
   exports: [APIKeyService],
   imports: [
     TypeOrmModule.forFeature([APIKey, Applications]),

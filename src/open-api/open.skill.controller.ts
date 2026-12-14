@@ -36,6 +36,15 @@ export class OpenSkillController {
     );
   }
 
+  @Get('install.md')
+  @Public()
+  @Header('Content-Type', 'text/markdown; charset=utf-8')
+  @Header('Cache-Control', 'no-cache')
+  install(): string {
+    return readFileSync(join(__dirname, 'templates/install.md'), 'utf8');
+  }
+
+  @Header('Cache-Control', 'no-cache')
   @Get('SKILL.md')
   @Public()
   @Header('Content-Type', 'text/markdown; charset=utf-8')

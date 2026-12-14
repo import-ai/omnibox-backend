@@ -43,6 +43,8 @@ describe('InternalNamespacesController (e2e)', () => {
         reset_at: null,
       },
     });
+    expect(response.body.namespace_usage).not.toHaveProperty('basic');
+    expect(response.body.namespace_usage).not.toHaveProperty('premium');
   });
 
   it('rejects a user outside the namespace', async () => {

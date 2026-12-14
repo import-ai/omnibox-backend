@@ -1,4 +1,5 @@
 import { ConfigService } from '@nestjs/config';
+import { Request } from 'express';
 import Redis from 'ioredis';
 
 import { AgentSessionController } from './agent-session.controller';
@@ -9,6 +10,7 @@ jest.mock('./api-key.service', () => ({ APIKeyService: class {} }));
 
 function createFakeRedis() {
   const store = new Map<string, Record<string, string>>();
+  const counters = new Map<string, number>();
   const fake = {
     on: jest.fn(),
     disconnect: jest.fn(),
@@ -36,6 +38,11 @@ function createFakeRedis() {
       return Promise.resolve(fields.map((f) => entry?.[f] ?? null));
     },
     eval(script: string, _numKeys: number, key: string, ...args: string[]) {
+      if (script.includes("'incr'")) {
+        const next = (counters.get(key) ?? 0) + 1;
+        counters.set(key, next);
+        return Promise.resolve(next);
+      }
       const entry = store.get(key);
       if (script.includes('hincrby')) {
         if (!entry?.status) return Promise.resolve(['expired']);
@@ -83,8 +90,8 @@ describe('AgentSessionController', () => {
     return { controller, create, findOne, remove };
   }
 
-  async function begin(controller: AgentSessionController) {
-    const started = await controller.start();
+  async function begin(controller: AgentSessionController, ip = '192.0.2.10') {
+    const started = await controller.start({ ip } as Request);
     expect(started.login_url).not.toContain(started.poll_token);
     const authCode = started.login_url.split('=')[1];
     expect(await controller.info({ auth_code: authCode })).toEqual({
@@ -92,21 +99,26 @@ describe('AgentSessionController', () => {
       confirm_code: started.confirm_code,
     });
     const decide = (approve = true) =>
-      controller.decide('user-1', {
-        auth_code: authCode,
-        approve,
-        namespace_id: 'ns-1',
-        attrs: {
-          root_resource_id: 'personal',
-          resource_scope: 'resource',
-          permissions: [
-            {
-              target: APIKeyPermissionTarget.RESOURCES,
-              permissions: [APIKeyPermissionType.READ],
-            },
-          ],
-        },
-      });
+      controller.decide(
+        'user-1',
+        approve
+          ? {
+              auth_code: authCode,
+              approve: true,
+              namespace_id: 'ns-1',
+              attrs: {
+                root_resource_id: 'personal',
+                resource_scope: 'resource',
+                permissions: [
+                  {
+                    target: APIKeyPermissionTarget.RESOURCES,
+                    permissions: [APIKeyPermissionType.READ],
+                  },
+                ],
+              },
+            }
+          : { auth_code: authCode, approve: false },
+      );
     const poll = () =>
       controller.take({
         session_id: started.session_id,
@@ -169,5 +181,15 @@ describe('AgentSessionController', () => {
     await decide(false);
     await decide(true);
     expect(await poll()).toEqual({ status: 'denied' });
+  });
+
+  it('rate limits start independently per client IP', async () => {
+    const { controller } = setup();
+    for (let i = 0; i < 20; i++) {
+      await controller.start({ ip: '198.51.100.7' } as Request);
+    }
+    await expect(
+      controller.start({ ip: '198.51.100.7' } as Request),
+    ).rejects.toThrow('Too many requests');
   });
 });

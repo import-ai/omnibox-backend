@@ -6,9 +6,12 @@ import {
   Controller,
   ForbiddenException,
   Header,
+  HttpException,
+  HttpStatus,
   Logger,
   OnModuleDestroy,
   Post,
+  Req,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -23,10 +26,11 @@ import {
   Matches,
   ValidateNested,
 } from 'class-validator';
+import { Request } from 'express';
 import Redis from 'ioredis';
 import { Public } from 'omniboxd/auth/decorators/public.auth.decorator';
 import { UserId } from 'omniboxd/decorators/user-id.decorator';
-import { RateLimitByIp } from 'omniboxd/rate-limit/rate-limit.decorator';
+import { OtpThrottlerGuard } from 'omniboxd/rate-limit/otp-throttler.guard';
 
 import { APIKeyAttrs, APIKeyPermission } from './api-key.entity';
 import { APIKeyService } from './api-key.service';
@@ -34,6 +38,13 @@ import { APIKeyService } from './api-key.service';
 const HEX_64 = /^[a-f0-9]{64}$/;
 const SESSION_TTL_SECONDS = 600;
 const MAX_PENDING_POLLS = 120;
+const START_RATE_LIMIT_MAX = 20;
+const START_RATE_LIMIT_WINDOW_SECONDS = 60;
+
+const RATE_LIMIT_SCRIPT = `
+local n = redis.call('incr', KEYS[1])
+if n == 1 then redis.call('expire', KEYS[1], tonumber(ARGV[1])) end
+return n`;
 
 const sha256 = (value: string) =>
   createHash('sha256').update(value).digest('hex');
@@ -146,10 +157,23 @@ export class AgentSessionController implements OnModuleDestroy {
   }
 
   @Public()
-  @RateLimitByIp()
   @Post('start')
   @Header('Cache-Control', 'no-store')
-  async start() {
+  async start(@Req() request: Request) {
+    const ip = OtpThrottlerGuard.resolveClientIp(request) || 'unknown';
+    const hits = (await this.redis.eval(
+      RATE_LIMIT_SCRIPT,
+      1,
+      'agent-session:rl:' + ip,
+      String(START_RATE_LIMIT_WINDOW_SECONDS),
+    )) as number;
+    if (hits > START_RATE_LIMIT_MAX) {
+      throw new HttpException(
+        'Too many requests',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
     const authCode = randomBytes(32).toString('hex');
     const pollToken = randomBytes(32).toString('hex');
     const sessionId = sha256(authCode);

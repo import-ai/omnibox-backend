@@ -50,7 +50,15 @@ describe('Paginated conversation history', () => {
                 : undefined,
           },
           attrs: {
-            context: { secret: 'never returned' },
+            context: {
+              secret: 'never returned',
+              ...(turn === 0 && role === OpenAIMessageRole.ASSISTANT
+                ? { answer_phase: 'answer' }
+                : {}),
+              ...(turn === 1 && role === OpenAIMessageRole.ASSISTANT
+                ? { answer_phase: 'process' }
+                : {}),
+            },
             ...(turn === 0 && role === OpenAIMessageRole.ASSISTANT
               ? {
                   citations: [
@@ -99,10 +107,14 @@ describe('Paginated conversation history', () => {
         .expect(200)
     ).body;
     expect(Object.keys(older.mapping)).toHaveLength(4);
+    expect(older.mapping[ids[1]].attrs.answer_phase).toBe('answer');
+    expect(older.mapping[ids[1]].attrs.context).toBeUndefined();
+    expect(older.mapping[ids[3]].attrs.answer_phase).toBe('process');
+    expect(older.mapping[ids[3]].attrs.context).toBeUndefined();
     expect(older.has_more).toBe(false);
     const details = (
       await client
-        .get(`${url}/messages/details?ids=${ids[1]},${ids[23]}`)
+        .get(`${url}/messages/details?ids=${ids[1]},${ids[3]},${ids[23]}`)
         .expect(200)
     ).body;
     expect(details.mapping[ids[1]].attrs.citations[0].snippet).toBe(
@@ -112,6 +124,10 @@ describe('Paginated conversation history', () => {
       'Large reasoning',
     );
     expect(details.mapping[ids[23]].attrs.context).toBeUndefined();
+    expect(details.mapping[ids[1]].attrs.answer_phase).toBe('answer');
+    expect(details.mapping[ids[1]].attrs.context).toBeUndefined();
+    expect(details.mapping[ids[3]].attrs.answer_phase).toBe('process');
+    expect(details.mapping[ids[3]].attrs.context).toBeUndefined();
     const legacy = (await client.get(url).expect(200)).body;
     expect(Object.keys(legacy.mapping)).toHaveLength(24);
     expect(legacy.mapping[ids[23]].message.reasoning_content).toBe(

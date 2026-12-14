@@ -215,10 +215,16 @@ export class ConversationHistoryService {
         ELSE (message - 'reasoning_content' - 'tool_calls') -
           CASE WHEN message->>'role' = 'tool' THEN 'content' ELSE '__unused__' END END AS message,
         CASE WHEN $4 OR status = ANY($5::messages_status[])
-          OR COALESCE(jsonb_array_length(attrs->'tool_call'->'interrupts'), 0) > 0 THEN attrs - 'context'
+          OR COALESCE(jsonb_array_length(attrs->'tool_call'->'interrupts'), 0) > 0 THEN (attrs - 'context') ||
+          CASE WHEN attrs->'context'->>'answer_phase' IN ('process', 'answer')
+            THEN jsonb_build_object('answer_phase', attrs->'context'->>'answer_phase')
+            ELSE '{}'::jsonb END
         ELSE (attrs - 'context' - 'citations' - 'tool_call') ||
           jsonb_build_object('citations', COALESCE((SELECT jsonb_agg(c - 'snippet') FROM jsonb_array_elements(attrs->'citations') c), '[]'::jsonb),
-            'tool_call', (attrs->'tool_call') - 'interrupts' - 'operations' - 'error') END AS attrs,
+            'tool_call', (attrs->'tool_call') - 'interrupts' - 'operations' - 'error') ||
+          CASE WHEN attrs->'context'->>'answer_phase' IN ('process', 'answer')
+            THEN jsonb_build_object('answer_phase', attrs->'context'->>'answer_phase')
+            ELSE '{}'::jsonb END END AS attrs,
         attrs->'tool_call'->'interrupts' AS interrupts,
         COALESCE(length(trim(message->>'reasoning_content')) > 0, false) AS has_reasoning,
         COALESCE((SELECT jsonb_agg(jsonb_build_object('id', t->>'id', 'name', t->'function'->>'name'))

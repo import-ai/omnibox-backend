@@ -44,17 +44,9 @@ function createFakeRedis() {
         return Promise.resolve(next);
       }
       const entry = store.get(key);
-      if (script.includes('hincrby')) {
+      if (script.includes('local state')) {
         if (!entry?.status) return Promise.resolve(['expired']);
         if (entry.proof !== args[0]) return Promise.resolve(['invalid']);
-        if (entry.status === 'pending') {
-          const next = Number(entry.attempts ?? '0') + 1;
-          entry.attempts = String(next);
-          if (next > Number(args[1])) {
-            entry.status = 'expired';
-            return Promise.resolve(['expired']);
-          }
-        }
         if (entry.status === 'issuing') return Promise.resolve(['pending']);
         if (entry.status !== 'approved') return Promise.resolve([entry.status]);
         return Promise.resolve(['approved', entry.key_id ?? '']);
@@ -165,14 +157,12 @@ describe('AgentSessionController', () => {
     expect(await poll()).toEqual({ status: 'consumed' });
   });
 
-  it('expires an exhausted pending session without issuing a key', async () => {
+  it('lets an early reply continue after explicit approval', async () => {
     const { controller } = setup();
     const { decide, poll } = await begin(controller);
-    for (let i = 0; i < 120; i++) {
-      expect(await poll()).toEqual({ status: 'pending' });
-    }
-    expect(await poll()).toEqual({ status: 'expired' });
-    expect(await decide(true)).toEqual({ status: 'expired' });
+    expect(await poll()).toEqual({ status: 'pending' });
+    await decide(true);
+    expect(await poll()).toEqual({ status: 'approved', api_key: 'sk-test' });
   });
 
   it('cannot approve a denied session', async () => {

@@ -37,7 +37,6 @@ import { APIKeyService } from './api-key.service';
 
 const HEX_64 = /^[a-f0-9]{64}$/;
 const SESSION_TTL_SECONDS = 600;
-const MAX_PENDING_POLLS = 120;
 const START_RATE_LIMIT_MAX = 20;
 const START_RATE_LIMIT_WINDOW_SECONDS = 60;
 
@@ -59,10 +58,6 @@ const POLL_CHECK_SCRIPT = `
 local state = redis.call('hget', KEYS[1], 'status')
 if not state then return {'expired'} end
 if redis.call('hget', KEYS[1], 'proof') ~= ARGV[1] then return {'invalid'} end
-if state == 'pending' and redis.call('hincrby', KEYS[1], 'attempts', 1) > tonumber(ARGV[2]) then
-  redis.call('hset', KEYS[1], 'status', 'expired')
-  return {'expired'}
-end
 if state == 'issuing' then return {'pending'} end
 if state ~= 'approved' then return {state} end
 return {'approved', redis.call('hget', KEYS[1], 'key_id') or ''}`;
@@ -202,7 +197,6 @@ export class AgentSessionController implements OnModuleDestroy {
       session_id: sessionId,
       poll_token: pollToken,
       expires_in: SESSION_TTL_SECONDS,
-      interval: 3,
     };
   }
 
@@ -294,7 +288,6 @@ export class AgentSessionController implements OnModuleDestroy {
       1,
       key,
       proofHash,
-      String(MAX_PENDING_POLLS),
     )) as string[];
 
     if (status === 'invalid') throw new ForbiddenException();

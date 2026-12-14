@@ -31,16 +31,20 @@ function hash(s: string) {
 const transition = `
 if redis.call('hget',KEYS[1],'status') ~= ARGV[1] then return 0 end
 redis.call('hset',KEYS[1],'status',ARGV[2])
-if ARGV[3] then redis.call('hset',KEYS[1],'value',ARGV[3]) end
+if ARGV[3] then redis.call('hset',KEYS[1],'key_id',ARGV[3]) end
 return 1`;
 const poll = `
 local state=redis.call('hget',KEYS[1],'status')
 if not state then return {'expired'} end
 if redis.call('hget',KEYS[1],'proof')~=ARGV[1] then return {'invalid'} end
+if state=='pending' and redis.call('hincrby',KEYS[1],'attempts',1)>120 then
+ redis.call('hset',KEYS[1],'status','expired')
+ return {'expired'}
+end
 if state=='issuing' then return {'pending'} end
 if state~='approved' then return {state} end
-local value=redis.call('hget',KEYS[1],'value')
-redis.call('hdel',KEYS[1],'value')
+local value=redis.call('hget',KEYS[1],'key_id')
+redis.call('hdel',KEYS[1],'key_id')
 redis.call('hset',KEYS[1],'status','consumed')
 return {'approved',value}`;
 
@@ -133,14 +137,21 @@ export class AgentSessionController implements OnModuleDestroy {
     }
     const attrs = body.attrs;
     if (
+      typeof body.namespace_id !== 'string' ||
       !body.namespace_id ||
+      typeof attrs?.root_resource_id !== 'string' ||
       !attrs?.root_resource_id ||
       !attrs.permissions?.length ||
       !['resource', 'personal_and_team'].includes(attrs.resource_scope ?? '')
     )
       throw new BadRequestException();
     if (!(await r.eval(transition, 1, key, 'pending', 'issuing')))
-      return this.info(body.auth_code);
+      return {
+        status:
+          (await this.info(body.auth_code)).status === 'expired'
+            ? 'expired'
+            : 'processed',
+      };
     let issued;
     try {
       issued = await this.keys.create({
@@ -153,9 +164,7 @@ export class AgentSessionController implements OnModuleDestroy {
           root_resource_id: attrs.root_resource_id,
         },
       });
-      if (
-        !(await r.eval(transition, 1, key, 'issuing', 'approved', issued.value))
-      )
+      if (!(await r.eval(transition, 1, key, 'issuing', 'approved', issued.id)))
         throw new BadRequestException();
       return { status: 'approved' };
     } catch (e) {
@@ -173,13 +182,15 @@ export class AgentSessionController implements OnModuleDestroy {
   ) {
     if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id))
       throw new BadRequestException();
-    const [status, value] = (await this.redis.eval(
+    const [status, keyId] = (await this.redis.eval(
       poll,
       1,
       'agent-session:' + id,
       hash(proof),
     )) as string[];
     if (status === 'invalid') throw new ForbiddenException();
-    return value ? { status, api_key: value } : { status };
+    if (!keyId) return { status };
+    const { value } = await this.keys.findOne(keyId);
+    return { status, api_key: value };
   }
 }

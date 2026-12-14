@@ -12,7 +12,10 @@ const url = process.env.AGENT_TEST_REDIS;
     .mockResolvedValue({ id: 'fake', value: 'test-only' });
   const controller = new AgentSessionController(
     new ConfigService({ OBB_REDIS_URL: url }),
-    { create } as unknown as APIKeyService,
+    {
+      create,
+      findOne: jest.fn().mockResolvedValue({ value: 'test-only' }),
+    } as unknown as APIKeyService,
   );
   afterAll(() => controller.onModuleDestroy());
   async function begin() {
@@ -50,11 +53,21 @@ const url = process.env.AGENT_TEST_REDIS;
     const responses = await Promise.all([approve(), approve()]);
     expect(JSON.stringify(responses)).not.toContain('test-only');
     expect(create).toHaveBeenCalledTimes(1);
+    expect(responses.map((r) => r.status).sort()).toEqual([
+      'approved',
+      'processed',
+    ]);
     const replies = await Promise.all([take(), take(), take()]);
     expect(replies.filter((r) => 'api_key' in r)).toEqual([
       { status: 'approved', api_key: 'test-only' },
     ]);
     expect(await take()).toEqual({ status: 'consumed' });
+  }, 15000);
+  it('expires an exhausted pending session without issuing a key', async () => {
+    const { take, approve } = await begin();
+    await Promise.all(Array.from({ length: 120 }, () => take()));
+    expect(await take()).toEqual({ status: 'expired' });
+    expect(await approve()).toEqual({ status: 'expired' });
   }, 15000);
   it('cannot approve a denied session', async () => {
     const { approve, take } = await begin();

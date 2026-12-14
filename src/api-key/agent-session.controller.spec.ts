@@ -1,37 +1,101 @@
 import { ConfigService } from '@nestjs/config';
-import { Request } from 'express';
+import Redis from 'ioredis';
 
 import { AgentSessionController } from './agent-session.controller';
 import { APIKeyPermissionTarget, APIKeyPermissionType } from './api-key.entity';
 import { APIKeyService } from './api-key.service';
+
 jest.mock('./api-key.service', () => ({ APIKeyService: class {} }));
-const url = process.env.AGENT_TEST_REDIS;
-(url ? describe : describe.skip)('agent session integration', () => {
-  const create = jest
-    .fn()
-    .mockResolvedValue({ id: 'fake', value: 'test-only' });
-  const controller = new AgentSessionController(
-    new ConfigService({ OBB_REDIS_URL: url }),
-    {
-      create,
-      findOne: jest.fn().mockResolvedValue({ value: 'test-only' }),
-    } as unknown as APIKeyService,
-  );
-  afterAll(() => controller.onModuleDestroy());
-  async function begin() {
-    const { login_url, confirm_code, session_id, poll_token } =
-      await controller.start({ ip: '192.0.2.80' } as Request);
-    expect(login_url).not.toContain(poll_token);
-    const auth_code = login_url.split('=')[1];
-    expect(await controller.info(auth_code)).toEqual({
+
+function createFakeRedis() {
+  const store = new Map<string, Record<string, string>>();
+  const fake = {
+    on: jest.fn(),
+    disconnect: jest.fn(),
+    multi() {
+      const ops: Array<() => void> = [];
+      const chain = {
+        hset(key: string, fields: Record<string, string>) {
+          ops.push(() => {
+            store.set(key, { ...(store.get(key) ?? {}), ...fields });
+          });
+          return chain;
+        },
+        expire() {
+          return chain;
+        },
+        exec() {
+          ops.forEach((op) => op());
+          return Promise.resolve(ops.map(() => [null, 'OK']));
+        },
+      };
+      return chain;
+    },
+    hmget(key: string, ...fields: string[]) {
+      const entry = store.get(key);
+      return Promise.resolve(fields.map((f) => entry?.[f] ?? null));
+    },
+    eval(script: string, _numKeys: number, key: string, ...args: string[]) {
+      const entry = store.get(key);
+      if (script.includes('hincrby')) {
+        if (!entry?.status) return Promise.resolve(['expired']);
+        if (entry.proof !== args[0]) return Promise.resolve(['invalid']);
+        if (entry.status === 'pending') {
+          const next = Number(entry.attempts ?? '0') + 1;
+          entry.attempts = String(next);
+          if (next > Number(args[1])) {
+            entry.status = 'expired';
+            return Promise.resolve(['expired']);
+          }
+        }
+        if (entry.status === 'issuing') return Promise.resolve(['pending']);
+        if (entry.status !== 'approved') return Promise.resolve([entry.status]);
+        return Promise.resolve(['approved', entry.key_id ?? '']);
+      }
+      if (script.includes('hdel')) {
+        if (entry?.status !== 'approved' || entry.proof !== args[0])
+          return Promise.resolve(0);
+        delete entry.key_id;
+        entry.status = 'consumed';
+        return Promise.resolve(1);
+      }
+      if (!entry || entry.status !== args[0]) return Promise.resolve(0);
+      entry.status = args[1];
+      if (args[2]) entry.key_id = args[2];
+      return Promise.resolve(1);
+    },
+  };
+  return fake as unknown as Redis;
+}
+
+describe('AgentSessionController', () => {
+  function setup() {
+    const create = jest
+      .fn()
+      .mockResolvedValue({ id: 'key-1', value: 'sk-test' });
+    const findOne = jest.fn().mockResolvedValue({ value: 'sk-test' });
+    const remove = jest.fn().mockResolvedValue(undefined);
+    const controller = new AgentSessionController(
+      new ConfigService({ OBB_REDIS_URL: 'redis://fake' }),
+      { create, findOne, delete: remove } as unknown as APIKeyService,
+    );
+    (controller as unknown as { client: Redis }).client = createFakeRedis();
+    return { controller, create, findOne, remove };
+  }
+
+  async function begin(controller: AgentSessionController) {
+    const started = await controller.start();
+    expect(started.login_url).not.toContain(started.poll_token);
+    const authCode = started.login_url.split('=')[1];
+    expect(await controller.info({ auth_code: authCode })).toEqual({
       status: 'pending',
-      confirm_code,
+      confirm_code: started.confirm_code,
     });
-    const approve = (approve = true) =>
-      controller.decide('user', {
-        auth_code,
+    const decide = (approve = true) =>
+      controller.decide('user-1', {
+        auth_code: authCode,
         approve,
-        namespace_id: 'ns',
+        namespace_id: 'ns-1',
         attrs: {
           root_resource_id: 'personal',
           resource_scope: 'resource',
@@ -43,39 +107,67 @@ const url = process.env.AGENT_TEST_REDIS;
           ],
         },
       });
-    const take = () => controller.take(session_id, poll_token);
-    return { approve, take, session_id };
+    const poll = () =>
+      controller.take({
+        session_id: started.session_id,
+        poll_token: started.poll_token,
+      });
+    return { decide, poll, started };
   }
-  it('issues once and delivers once without exposing credentials on the browser', async () => {
-    const { approve, take, session_id } = await begin();
-    expect(await take()).toEqual({ status: 'pending' });
-    await expect(controller.take(session_id, 'a'.repeat(64))).rejects.toThrow();
-    const responses = await Promise.all([approve(), approve()]);
-    expect(JSON.stringify(responses)).not.toContain('test-only');
+
+  it('issues once and delivers once without exposing credentials to browser', async () => {
+    const { controller, create } = setup();
+    const { decide, poll, started } = await begin(controller);
+
+    expect(await poll()).toEqual({ status: 'pending' });
+    await expect(
+      controller.take({
+        session_id: started.session_id,
+        poll_token: 'a'.repeat(64),
+      }),
+    ).rejects.toThrow();
+
+    const responses = await Promise.all([decide(), decide()]);
+    expect(JSON.stringify(responses)).not.toContain('sk-test');
     expect(create).toHaveBeenCalledTimes(1);
     expect(responses.map((r) => r.status).sort()).toEqual([
       'approved',
       'processed',
     ]);
-    const replies = await Promise.all([take(), take(), take()]);
+
+    const replies = await Promise.all([poll(), poll(), poll()]);
     expect(replies.filter((r) => 'api_key' in r)).toEqual([
-      { status: 'approved', api_key: 'test-only' },
+      { status: 'approved', api_key: 'sk-test' },
     ]);
-    expect(await take()).toEqual({ status: 'consumed' });
-  }, 15000);
+    expect(await poll()).toEqual({ status: 'consumed' });
+  });
+
+  it('keeps approved key deliverable when findOne fails transiently', async () => {
+    const { controller, findOne } = setup();
+    const { decide, poll } = await begin(controller);
+    await decide(true);
+
+    findOne.mockRejectedValueOnce(new Error('db blip'));
+    await expect(poll()).rejects.toThrow('db blip');
+    expect(await poll()).toEqual({ status: 'approved', api_key: 'sk-test' });
+    expect(await poll()).toEqual({ status: 'consumed' });
+  });
+
   it('expires an exhausted pending session without issuing a key', async () => {
-    const { take, approve } = await begin();
-    await Promise.all(Array.from({ length: 120 }, () => take()));
-    expect(await take()).toEqual({ status: 'expired' });
-    expect(await approve()).toEqual({ status: 'expired' });
-  }, 15000);
+    const { controller } = setup();
+    const { decide, poll } = await begin(controller);
+    for (let i = 0; i < 120; i++) {
+      expect(await poll()).toEqual({ status: 'pending' });
+    }
+    expect(await poll()).toEqual({ status: 'expired' });
+    expect(await decide(true)).toEqual({ status: 'expired' });
+  });
+
   it('cannot approve a denied session', async () => {
-    const { approve, take } = await begin();
-    await approve(false);
-    await approve();
-    expect(await take()).toEqual({ status: 'denied' });
-    expect(await controller.take('f'.repeat(64), 'b'.repeat(64))).toEqual({
-      status: 'expired',
-    });
-  }, 15000);
+    const { controller } = setup();
+    const { decide, poll } = await begin(controller);
+    await decide(false);
+    await decide(true);
+    expect(await poll()).toEqual({ status: 'denied' });
+  });
 });

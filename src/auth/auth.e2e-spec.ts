@@ -1,6 +1,7 @@
 import { HttpStatus } from '@nestjs/common';
 import { APIKeyPermissionType } from 'omniboxd/api-key/api-key.entity';
 import { NamespaceRole } from 'omniboxd/namespaces/entities/namespace-member.entity';
+import { UserService } from 'omniboxd/user/user.service';
 import { ALLOWED_EMAIL_DOMAINS } from 'omniboxd/utils/email-validation';
 import { TestClient } from 'test/test-client';
 
@@ -203,6 +204,29 @@ describe('AuthModule (e2e)', () => {
         .post('/api/v1/auth/session')
         .set('Authorization', 'Bearer invalid-token')
         .expect(HttpStatus.UNAUTHORIZED);
+    });
+
+    it('should reject a token whose user no longer exists', async () => {
+      await secondClient.app.get(UserService).remove(secondClient.user.id);
+      const token = secondClient.user.token;
+
+      for (const response of [
+        await secondClient
+          .request()
+          .post('/api/v1/auth/session')
+          .set('Cookie', `token=${token}`)
+          .expect(HttpStatus.UNAUTHORIZED),
+        await secondClient
+          .request()
+          .post('/api/v1/auth/session')
+          .set('Authorization', `Bearer ${token}`)
+          .expect(HttpStatus.UNAUTHORIZED),
+      ]) {
+        expect(response.body.code).toBe('invalid_token');
+        const cookies =
+          (response.headers['set-cookie'] as unknown as string[]) ?? [];
+        expect(cookies.some((item) => item.startsWith('token='))).toBe(false);
+      }
     });
   });
 

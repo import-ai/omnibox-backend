@@ -156,7 +156,6 @@ import { TelemetryModule } from 'omniboxd/telemetry';
 import { TraceModule } from 'omniboxd/trace/trace.module';
 import { UserModule } from 'omniboxd/user/user.module';
 import { isEmpty } from 'omniboxd/utils/is-empty';
-import { WebSocketModule } from 'omniboxd/websocket/websocket.module';
 import { WizardModule } from 'omniboxd/wizard/wizard.module';
 import { WizardUrlProviderModule } from 'omniboxd/wizard-url-provider/wizard-url-provider.module';
 import * as path from 'path';
@@ -247,7 +246,6 @@ export class AppModule implements NestModule {
         TraceModule,
         BehaviorModule,
         ApplicationsModule,
-        WebSocketModule,
         FilesModule,
         OpenAPIModule,
         SubscribeMessageModule,

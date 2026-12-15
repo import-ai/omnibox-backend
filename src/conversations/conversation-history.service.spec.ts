@@ -88,3 +88,40 @@ describe('ConversationHistoryService.page', () => {
     expect(page.mapping.pending).not.toHaveProperty('interrupts');
   });
 });
+
+describe('ConversationHistoryService.rows', () => {
+  it('promotes answer_phase in both the summary and full attrs branches', async () => {
+    const queries: string[] = [];
+    const query = jest.fn((sql: string) => {
+      queries.push(sql);
+      if (sql.includes('tool_call_summaries')) {
+        return Promise.resolve([row('message', null, 'assistant')]);
+      }
+      return Promise.resolve([]);
+    });
+    const service = new ConversationHistoryService(
+      { query } as any,
+      {
+        findOneForUserInNamespace: jest.fn().mockResolvedValue({
+          id: 'conversation-id',
+          title: '',
+          createdAt: new Date('2026-10-19T00:00:00Z'),
+          updatedAt: new Date('2026-10-19T00:00:00Z'),
+        }),
+      } as any,
+      { t: (key: string) => key } as any,
+    );
+
+    await service.details('ns', 'conversation-id', 'user-id', ['message']);
+
+    const rowsSql = queries.find((sql) => sql.includes('tool_call_summaries'));
+    expect(rowsSql).toBeDefined();
+    expect(
+      rowsSql!.match(/CASE WHEN attrs->'context'->>'answer_phase'/g),
+    ).toHaveLength(2);
+    expect(rowsSql).toContain("jsonb_build_object('answer_phase'");
+    expect(rowsSql).toContain(
+      `jsonb_build_object('answer_phase', attrs->'context'->>'answer_phase')`,
+    );
+  });
+});

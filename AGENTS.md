@@ -54,7 +54,7 @@ docker compose -f base.yaml -f dev.yaml -f pgadmin.yaml up -d
 
 This is a NestJS 11 backend (`src/main.ts`) with PostgreSQL + TypeORM,
 S3/MinIO, Redis-backed cache with in-memory fallback, Meilisearch, Kafka,
-OpenTelemetry, WebSockets, i18n validation, and Swagger docs.
+OpenTelemetry, i18n validation, and Swagger docs.
 
 Use the `omniboxd/*` path alias for source imports; it maps to `src/*`.
 
@@ -73,7 +73,6 @@ Cloud routing note: `omnibox-website` routes these overlapping paths to
 - `GET /api/v1/config`
 - `/api/v1/namespaces/:namespaceId/wizard/*`
 - `/api/v1/shares/:shareId/wizard/*`
-- Socket.IO path `/api/v1/socket.io`
 
 `/api/v1/wizard/collect*` is the exception in `omnibox-website`: it routes to
 this backend, not `omnibox-backend-pro`.
@@ -83,7 +82,7 @@ tasks, resources, tags/resource-tags/shared-resource-tags, files,
 attachments/resource-attachments, conversations/messages, shares/shared
 resources, groups/permissions, invitations, applications, search, wizard,
 notifications, smart-folders, open-api quotas, telemetry/trace, Kafka, mail,
-phone/SMS, SEO, subscribe-message, and WebSocket support.
+phone/SMS, SEO, and subscribe-message.
 
 ## App Wiring
 

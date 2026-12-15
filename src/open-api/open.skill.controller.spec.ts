@@ -15,6 +15,29 @@ describe('OpenSkillController', () => {
     return app;
   }
 
+  it.each([
+    ['https://test.omnibox.pro', 'https://test-api.omnibox.pro'],
+    ['https://pre.omnibox.pro', 'https://pre-api.omnibox.pro'],
+    ['https://www.omnibox.pro', 'https://api.omnibox.pro'],
+    ['https://box.example', '/open/api'],
+  ])('keeps browser and API endpoints consistent for %s', (site, api) => {
+    const controller = new OpenSkillController(
+      new ConfigService({
+        OBB_BASE_URL: site + '/',
+        OBB_OPEN_API_BASE_URL: api + '/',
+      }),
+    );
+    const guide = controller.install();
+    const base = new URL(api + '/v1', site).href;
+    expect(guide).toContain(site + '/api/v1/agent-session/start');
+    expect(guide).toContain(base + '/install.md');
+    expect(guide).toContain(base + '/SKILL.md');
+    expect(guide).toContain('only to ' + base + '/');
+    expect(guide.split(base + '/api-keys/info/summary')).toHaveLength(4);
+    expect(guide).not.toContain('${OBB_');
+    expect(controller.getSkill()).toContain(base + '/resources');
+  });
+
   it('renders install.md with configured OBB_BASE_URL and serves SKILL.md with ETag 304', async () => {
     const app = await createApp({
       OBB_BASE_URL: 'https://test.omnibox.pro/',

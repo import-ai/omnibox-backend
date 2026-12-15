@@ -4,7 +4,7 @@ Follow these steps to connect this local Agent to OmniBox (`${OBB_BASE_URL}`). D
 
 ## 1. Check and start
 
-Confirm the guide was fetched from the configured HTTPS origin `${OBB_BASE_URL}`.
+Confirm the guide was fetched from the configured HTTPS endpoint `${OBB_OPEN_API_BASE_URL}/v1/install.md` or its same-site alias `${OBB_BASE_URL}/open/api/v1/install.md`.
 Use the shared `~/.secrets/omnibox.env`. If changing servers, confirm with the user
 before sending any existing credential to another server. On Windows, first restrict
 the secrets and temporary directories to the current account via NTFS ACLs.
@@ -48,7 +48,7 @@ tmp=$(mktemp -d "$dir/.connect.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 if [ -f "$envfile" ]; then chmod 600 "$envfile"; cp "$envfile" "$tmp/original"; else : > "$tmp/original"; fi
 request() {
-  url="$base$1"
+  url="$1"
   if command -v curl >/dev/null; then
     shift
     status=$(curl -q -sS --max-time 20 -w '%{http_code}' -o "$tmp/out" "$@" "$url")
@@ -67,7 +67,7 @@ request() {
 }
 verify() {
   printf 'Authorization: Bearer %s\n' "$key" > "$tmp/header"
-  request /open/api/v1/api-keys/info/summary -H "@$tmp/header"
+  request '${OBB_OPEN_API_BASE_URL}/v1/api-keys/info/summary' -H "@$tmp/header"
   case "$status" in
     200) cat "$tmp/out"; exit 0;;
     401) [ "$1" = start ] || exit 1;;
@@ -82,13 +82,13 @@ case "$1" in
       verify start
     fi
     printf '{}' > "$tmp/body"
-    request /api/v1/agent-session/start/text -H 'Content-Type: application/json' --data-binary "@$tmp/body"
+    request "$base/api/v1/agent-session/start/text" -H 'Content-Type: application/json' --data-binary "@$tmp/body"
     [ "$status" = 201 ] || exit 1
     sed -n '3p' "$tmp/out" > "$state"
     printf '%s' "$base"
     head -2 "$tmp/out";;
   finish)
-    request /api/v1/agent-session/poll/env -H 'Content-Type: application/json' --data-binary "@$state"
+    request "$base/api/v1/agent-session/poll/env" -H 'Content-Type: application/json' --data-binary "@$state"
     [ "$status" = 201 ] || exit 1
     line=$(cat "$tmp/out")
     case "$line" in
@@ -124,8 +124,7 @@ foreach ($p in @($dir,$file,$state)) {
 $tmp = Join-Path $dir ([IO.Path]::GetRandomFileName())
 [void][IO.Directory]::CreateDirectory($tmp)
 $outfile = Join-Path $tmp 'response'
-function Request-Once($route,$bodyFile,$key) {
-  $url = $base + $route
+function Request-Once($url,$bodyFile,$key) {
   $header = Join-Path $tmp 'header'
   if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
     $options = @('-q','-sS','--max-time','20','-o',$outfile,'-w','%{http_code}')
@@ -159,13 +158,13 @@ try {
     if ($entries.Count) {
       $key = $entries[-1].Groups[1].Value.Trim().Trim([char]34,[char]39)
       if ($key -cnotmatch '^sk-[a-f0-9]{40}$') { throw 'Invalid key format' }
-      $code = Request-Once '/open/api/v1/api-keys/info/summary' $null $key
+      $code = Request-Once '${OBB_OPEN_API_BASE_URL}/v1/api-keys/info/summary' $null $key
       if ($code -eq '200') { [IO.File]::ReadAllText($outfile); return }
       if ($code -ne '401') { throw "Verification failed: $code" }
     }
     $body = Join-Path $tmp 'body'
     [IO.File]::WriteAllText($body,'{}',$utf8)
-    if ((Request-Once '/api/v1/agent-session/start/text' $body) -ne '201') { throw 'Start failed' }
+    if ((Request-Once "$base/api/v1/agent-session/start/text" $body) -ne '201') { throw 'Start failed' }
     $rows = [IO.File]::ReadAllLines($outfile)
     if ($rows.Count -ne 3) { throw 'Invalid session' }
     [IO.File]::WriteAllText($state,$rows[2],$utf8)
@@ -173,7 +172,7 @@ try {
     $rows[1]
     return
   }
-  if ((Request-Once '/api/v1/agent-session/poll/env' $state) -ne '201') { throw 'Request failed' }
+  if ((Request-Once "$base/api/v1/agent-session/poll/env" $state) -ne '201') { throw 'Request failed' }
   $line = [IO.File]::ReadAllText($outfile).Trim()
   if ($line -eq 'pending') { 'pending'; return }
   if ($line -in @('expired','consumed','denied')) { [IO.File]::Delete($state); $line; return }
@@ -188,7 +187,7 @@ try {
     [IO.File]::Replace($new,$file,$null)
   } else { [IO.File]::Move($new,$file) }
   [IO.File]::Delete($state)
-  if ((Request-Once '/open/api/v1/api-keys/info/summary' $null $key) -ne '200') { throw 'Verification failed' }
+  if ((Request-Once '${OBB_OPEN_API_BASE_URL}/v1/api-keys/info/summary' $null $key) -ne '200') { throw 'Verification failed' }
   [IO.File]::ReadAllText($outfile)
 } finally { Remove-Item -LiteralPath $tmp -Recurse -Force }
 ```
@@ -202,11 +201,11 @@ Create `omnibox-open-api/SKILL.md` in the host's skill directory (default `~/.ag
 name: omnibox-open-api
 description: Search, read, save, and manage resources or ask AI in 小黑 OmniBox.
 ---
-Before each use, fetch ${OBB_BASE_URL}/open/api/v1/SKILL.md without credentials.
+Before each use, fetch ${OBB_OPEN_API_BASE_URL}/v1/SKILL.md without credentials.
 Cache the content and ETag locally; send If-None-Match when cached and reuse on 304.
 If fetching fails transiently, warn and fall back to the local cache.
 Read OMNIBOX_OPEN_API_KEY from ~/.secrets/omnibox.env (Windows: %USERPROFILE%\.secrets\omnibox.env)
-and send it as Bearer token only to ${OBB_BASE_URL}/open/api/v1/.
+and send it as Bearer token only to ${OBB_OPEN_API_BASE_URL}/v1/.
 Never source the env file with shell tracing, print the key, or echo api_key.value.
 Confirm exact targets with the user before any DELETE operation.
 On 401 ask to reauthorize; on 403 explain missing permissions; on 429 report quota reset time.

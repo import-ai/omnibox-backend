@@ -25,7 +25,7 @@ export class OpenSkillController {
   private readonly renderedInstall: string;
 
   constructor(private readonly configService: ConfigService) {
-    const openApiBaseUrl = trimTrailingSlash(
+    const configuredApiUrl = trimTrailingSlash(
       this.configService.get<string>(
         'OBB_OPEN_API_BASE_URL',
         DEFAULT_OPEN_API_BASE_URL,
@@ -35,14 +35,17 @@ export class OpenSkillController {
       this.configService.get<string>('OBB_BASE_URL', DEFAULT_BASE_URL),
     );
 
+    const openApiBaseUrl = configuredApiUrl.startsWith('/')
+      ? baseUrl + configuredApiUrl
+      : configuredApiUrl;
+
     this.renderedSkill = readTemplate('SKILL.md').replaceAll(
       OPEN_API_BASE_URL_PLACEHOLDER,
       openApiBaseUrl,
     );
-    this.renderedInstall = readTemplate('install.md').replaceAll(
-      BASE_URL_PLACEHOLDER,
-      baseUrl,
-    );
+    this.renderedInstall = readTemplate('install.md')
+      .replaceAll(BASE_URL_PLACEHOLDER, baseUrl)
+      .replaceAll(OPEN_API_BASE_URL_PLACEHOLDER, openApiBaseUrl);
   }
 
   @Get('install.md')

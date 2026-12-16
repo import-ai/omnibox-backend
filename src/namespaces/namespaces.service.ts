@@ -727,6 +727,7 @@ export class NamespacesService {
       const permission =
         permissionMap.get(member.userId) || ResourcePermission.NO_ACCESS;
       memberDtos.push({
+        joinedAt: member.createdAt,
         userId: user.id,
         email: user.email,
         username: user.username,

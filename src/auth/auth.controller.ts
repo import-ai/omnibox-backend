@@ -11,6 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { InjectRepository } from '@nestjs/typeorm';
 import { Response } from 'express';
 import { I18nService } from 'nestjs-i18n';
 import { AuthService } from 'omniboxd/auth/auth.service';
@@ -22,6 +23,8 @@ import { UserId } from 'omniboxd/decorators/user-id.decorator';
 import { NamespaceRole } from 'omniboxd/namespaces/entities/namespace-member.entity';
 import { NamespacesService } from 'omniboxd/namespaces/namespaces.service';
 import { RateLimitByIp } from 'omniboxd/rate-limit/rate-limit.decorator';
+import { User } from 'omniboxd/user/entities/user.entity';
+import { Repository } from 'typeorm';
 
 import {
   SendEmailOtpDto,
@@ -43,6 +46,8 @@ export class AuthController {
     private configService: ConfigService,
     private namespacesService: NamespacesService,
     private readonly i18n: I18nService,
+    @InjectRepository(User)
+    private readonly userRepository: Repository<User>,
   ) {}
 
   @UseGuards(LocalAuthGuard)
@@ -97,7 +102,7 @@ export class AuthController {
   @Public()
   @Post('auth/session')
   @HttpCode(HttpStatus.OK)
-  createSession(@Request() req, @Res() res: Response) {
+  async createSession(@Request() req, @Res() res: Response) {
     const cookieToken = req.cookies?.token as string | undefined;
     const authorization = req.headers.authorization;
     const bearerToken = authorization?.startsWith('Bearer ')
@@ -110,6 +115,19 @@ export class AuthController {
       throw new AppException(
         this.i18n.t('auth.errors.invalidTokenPayload'),
         'INVALID_TOKEN_PAYLOAD',
+        HttpStatus.UNAUTHORIZED,
+      );
+    }
+
+    // Unlike the GET check, this endpoint issues a session cookie and reports
+    // the uid the client will trust, so the account must still exist.
+    const user = await this.userRepository.findOne({
+      where: { id: payload.sub },
+    });
+    if (!user) {
+      throw new AppException(
+        this.i18n.t('auth.errors.invalidToken'),
+        'INVALID_TOKEN',
         HttpStatus.UNAUTHORIZED,
       );
     }

@@ -4637,51 +4637,67 @@ test('live BOS carries the same run identity used for persisted cancellation', a
 });
 
 describe('StreamService persisted error codes', () => {
-  it('persists the error code from an error chunk', async () => {
-    const service = createService({});
-    const deltaAttrs: Record<string, unknown>[] = [];
-    (service as any).messagesService = {
-      updateDelta: jest.fn().mockImplementation((_id, chunk) => {
-        deltaAttrs.push(chunk.attrs);
-        return { message: {} };
-      }),
-      update: jest.fn().mockResolvedValue(undefined),
-    };
-    const sent: string[] = [];
-    const handler = service.agentHandler(
-      'namespace-id',
-      'conversation-id',
-      '',
-      (data: string) => {
-        sent.push(data);
-        return Promise.resolve();
-      },
-      false,
-    );
+  const reviewCases = [
+    [
+      'content_review_rejected',
+      '本次请求未通过模型服务的安全审核，请修改相关内容后重试，或新建对话。',
+    ],
+    [
+      'content_filter_input',
+      '输入内容或对话上下文可能包含敏感信息，请调整后重试。',
+    ],
+    [
+      'content_filter_output',
+      'AI 生成的内容可能包含敏感信息，请重新生成或换个方式提问。',
+    ],
+    ['content_filter_unknown', '内容未通过审核，请调整后重试。'],
+  ];
+  it.each(reviewCases)(
+    'persists the error code from an error chunk (%s)',
+    async (code, message) => {
+      const service = createService({});
+      const deltaAttrs: Record<string, unknown>[] = [];
+      (service as any).messagesService = {
+        updateDelta: jest.fn().mockImplementation((_id, chunk) => {
+          deltaAttrs.push(chunk.attrs);
+          return { message: {} };
+        }),
+        update: jest.fn().mockResolvedValue(undefined),
+      };
+      const sent: string[] = [];
+      const handler = service.agentHandler(
+        'namespace-id',
+        'conversation-id',
+        '',
+        (data: string) => {
+          sent.push(data);
+          return Promise.resolve();
+        },
+        false,
+      );
 
-    await handler(
-      JSON.stringify({
+      await handler(
+        JSON.stringify({
+          response_type: 'error',
+          code,
+          message,
+        }),
+        { messageId: 'message-id' } as any,
+      );
+
+      expect(deltaAttrs).toEqual([
+        {
+          error_message: message,
+          error_code: code,
+        },
+      ]);
+      expect(JSON.parse(sent[0])).toMatchObject({
         response_type: 'error',
-        code: 'content_review_rejected',
-        message:
-          '本次请求未通过模型服务的安全审核，请修改相关内容后重试，或新建对话。',
-      }),
-      { messageId: 'message-id' } as any,
-    );
-
-    expect(deltaAttrs).toEqual([
-      {
-        error_message:
-          '本次请求未通过模型服务的安全审核，请修改相关内容后重试，或新建对话。',
-        error_code: 'content_review_rejected',
-      },
-    ]);
-    expect(JSON.parse(sent[0])).toMatchObject({
-      response_type: 'error',
-      id: 'message-id',
-      code: 'content_review_rejected',
-    });
-  });
+        id: 'message-id',
+        code,
+      });
+    },
+  );
 
   it('persists only the message when the error chunk has no code', async () => {
     const service = createService({});
@@ -4736,28 +4752,29 @@ describe('StreamService persisted error codes', () => {
       };
     }
 
-    it('replays the persisted error code', async () => {
-      const service = replayableService();
-      const target = session();
+    it.each(reviewCases)(
+      'replays the persisted error code (%s)',
+      async (code, message) => {
+        const service = replayableService();
+        const target = session();
 
-      await (service as any).sendSavedMessage(
-        target,
-        failedMessage({
-          error_message:
-            '本次请求未通过模型服务的安全审核，请修改相关内容后重试，或新建对话。',
-          error_code: 'content_review_rejected',
-        }),
-        false,
-      );
+        await (service as any).sendSavedMessage(
+          target,
+          failedMessage({
+            error_message: message,
+            error_code: code,
+          }),
+          false,
+        );
 
-      expect(JSON.parse(target.events[target.events.length - 1])).toEqual({
-        response_type: 'error',
-        id: 'message-id',
-        code: 'content_review_rejected',
-        message:
-          '本次请求未通过模型服务的安全审核，请修改相关内容后重试，或新建对话。',
-      });
-    });
+        expect(JSON.parse(target.events[target.events.length - 1])).toEqual({
+          response_type: 'error',
+          id: 'message-id',
+          code,
+          message,
+        });
+      },
+    );
 
     it('replays a legacy row that only has an error message', async () => {
       const service = replayableService();

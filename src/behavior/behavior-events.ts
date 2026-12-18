@@ -21,6 +21,11 @@ const FIELDS = new Set(
     ' ',
   ),
 );
+const MIGRATED_ACTIONS = new Set([
+  'resource_add',
+  'resource_edit',
+  'ai_conversation',
+]);
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 /** Existing event families remain unchanged; non-button traffic has an explicit privacy/schema boundary. */
@@ -77,16 +82,34 @@ export function clientBehaviorEvent(
     )
       return;
   }
+  const migrated =
+    p.contract_version === 1 &&
+    (event.name === 'active_duration' ||
+      (event.name === 'core_action_start' &&
+        MIGRATED_ACTIONS.has(p.action_type)));
   return {
     ...event,
     props: Object.fromEntries(
-      Object.entries(p).filter(
-        ([key, value]) =>
+      Object.entries(p).filter(([key, value]) => {
+        if (migrated) {
+          if (key === 'finger') return false;
+          if (key === 'contract_version') return true;
+          if (key === 'pairing_excluded')
+            return event.name === 'core_action_start' && value === true;
+          if (key === 'migration_group')
+            return value === 'shadow' || value === 'control';
+          if (key === 'client_version' || key === 'client_build')
+            return (
+              typeof value === 'string' && /^[a-zA-Z0-9_.+-]{1,64}$/.test(value)
+            );
+        }
+        return (
           FIELDS.has(key) &&
           (typeof value === 'boolean' ||
             (typeof value === 'number' && Number.isFinite(value)) ||
-            (typeof value === 'string' && value.length <= 256)),
-      ),
+            (typeof value === 'string' && value.length <= 256))
+        );
+      }),
     ),
   };
 }

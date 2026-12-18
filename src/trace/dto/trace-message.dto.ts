@@ -46,8 +46,16 @@ export class TraceMessageDto {
     // unavailable to queries.
     const props = { ...event.props };
     if (context.platform) props.platform = context.platform;
-    if (context.clientVersion) props.client_version = context.clientVersion;
-    if (context.clientBuild) props.client_build = context.clientBuild;
+    // A queued event can be delivered by a newer binary. Preserve its validated
+    // capture build in the payload and the delivery build in the envelope.
+    const migrated =
+      (event.name === 'core_action_start' ||
+        event.name === 'active_duration') &&
+      props.contract_version === 1;
+    if (context.clientVersion && !(migrated && props.client_version))
+      props.client_version = context.clientVersion;
+    if (context.clientBuild && !(migrated && props.client_build))
+      props.client_build = context.clientBuild;
     message.eventProps = JSON.stringify(props);
     message.userId = context.userId;
     message.userAgent = context.userAgent;

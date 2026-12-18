@@ -92,7 +92,7 @@ export function clientBehaviorEvent(
     props: Object.fromEntries(
       Object.entries(p).filter(([key, value]) => {
         if (migrated) {
-          if (key === 'finger') return false;
+          if (key === 'finger' || key === 'failure_reason') return false;
           if (key === 'contract_version') return true;
           if (key === 'pairing_excluded')
             return event.name === 'core_action_start' && value === true;

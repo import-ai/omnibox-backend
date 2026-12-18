@@ -81,6 +81,7 @@ it('retains bounded rollout fields only for migrated clients without weakening o
     migration_group: 'shadow',
     pairing_excluded: true,
     finger: 'private',
+    failure_reason: 'private message',
     error: 'private',
   };
   const start = { name: 'core_action_start', props };
@@ -93,6 +94,7 @@ it('retains bounded rollout fields only for migrated clients without weakening o
     pairing_excluded: true,
   });
   expect(clean).not.toHaveProperty('finger');
+  expect(clean).not.toHaveProperty('failure_reason');
   expect(clean).not.toHaveProperty('error');
   expect(
     clientBehaviorEvent({ name: 'core_action_result', props }, now),

@@ -15,6 +15,8 @@ import {
 } from 'omniboxd/tracing/drop-empty-poll-span-processor';
 import { isEmpty } from 'omniboxd/utils/is-empty';
 
+import { posthogEventAttributes } from './posthog-event';
+
 const env = process.env.ENV || 'unknown';
 const enableTypeormInstrumentation =
   process.env.ENABLE_TYPEORM_INSTRUMENTATION === 'true';
@@ -50,6 +52,7 @@ if (isTracingEnabled()) {
     spanProcessors: [spanProcessor],
     instrumentations: [
       new HttpInstrumentation({
+        startIncomingSpanHook: posthogEventAttributes,
         ignoreIncomingRequestHook: (req) => {
           const pathname = new URL(req.url!, 'http://localhost').pathname;
           return excludedUrls.some((url) => pathname === url) || false;

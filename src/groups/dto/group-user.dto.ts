@@ -13,6 +13,9 @@ export class GroupUserDto {
   id: string;
 
   @Expose()
+  joinedAt: Date;
+
+  @Expose()
   @IsString({
     message: i18nValidationMessage('validation.errors.username.isString'),
   })

@@ -74,3 +74,45 @@ it('omits empty cancelled alternatives but retains their navigable descendants',
   expect(branches.siblings(answer)).toEqual(['stop', 'answer']);
   expect(branches.leaf('stop')).toBe('next');
 });
+
+it('pages by final answers, not process frames, without crossing into the next question', () => {
+  const q = node('q', null, 'user');
+  const process = { answer_phase: 'process' as const };
+  const answer = { answer_phase: 'answer' as const };
+  const a = node('a', 'p', 'assistant', answer);
+  const b = node('b', 'p2', 'assistant', answer);
+  const graph = branchRelations([
+    q,
+    node('p', 'q', 'assistant', process),
+    a,
+    node('next', 'a', 'user'),
+    node('later', 'next', 'assistant'),
+    node('p1', 'q', 'assistant', process),
+    node('p2', 'p1', 'assistant', process),
+    b,
+    node('legacy', 'q', 'assistant'),
+  ]);
+  for (const result of [a, b]) {
+    expect(graph.siblings(result)).toEqual(['a', 'b', 'legacy']);
+  }
+  expect(graph.leaf('a')).toBe('later');
+});
+
+it('keeps a stopped process reachable without paging into a later turn', () => {
+  const q = node('q', null, 'user');
+  const stop = node('s', 'q', 'assistant', {
+    answer_phase: 'process',
+    status: MessageStatus.STOPPED,
+  });
+  const b = node('b', 'p', 'assistant', { answer_phase: 'answer' });
+  const branches = branchRelations([
+    q,
+    stop,
+    node('next', 's', 'user'),
+    node('other', 'next', 'assistant'),
+    node('p', 'q', 'assistant', { answer_phase: 'process' }),
+    b,
+  ]);
+  expect(branches.siblings(b)).toEqual(['s', 'b']);
+  expect(branches.leaf('s')).toBe('other');
+});

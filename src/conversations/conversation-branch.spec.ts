@@ -57,3 +57,20 @@ describe('conversation history branches', () => {
     expect(branchTurns(conversationBranch([]))).toEqual([]);
   });
 });
+
+it('omits empty cancelled alternatives but retains their navigable descendants', () => {
+  const q = node('q', null, 'user');
+  const stop = node('stop', 'q', 'assistant', {
+    has_content: false,
+    status: MessageStatus.STOPPED,
+    stopped_before_output: true,
+  });
+  const answer = node('answer', 'q', 'assistant');
+  expect(branchRelations([q, stop, answer]).siblings(answer)).toEqual([
+    'answer',
+  ]);
+  const next = node('next', 'stop', 'user');
+  const branches = branchRelations([q, stop, answer, next]);
+  expect(branches.siblings(answer)).toEqual(['stop', 'answer']);
+  expect(branches.leaf('stop')).toBe('next');
+});

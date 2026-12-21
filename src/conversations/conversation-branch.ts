@@ -6,6 +6,7 @@ export interface BranchNode {
   role: string;
   status: MessageStatus;
   has_content: boolean;
+  stopped_before_output?: boolean;
   has_tool_calls: boolean;
   is_decision: boolean;
 }
@@ -94,6 +95,9 @@ export function branchRelations(nodes: BranchNode[]) {
       if (seen.has(id)) continue;
       seen.add(id);
       const item = byId.get(id)!;
+      // A bare cancellation has no visible alternative. Keep anchors with
+      // descendants selectable so an older continuation remains reachable.
+      if (item.stopped_before_output && !children.has(id)) continue;
       if (item.role === 'assistant' && !item.has_tool_calls) result.push(id);
       else pending.push(...[...(children.get(id) ?? [])].reverse());
     }

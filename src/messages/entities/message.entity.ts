@@ -56,6 +56,7 @@ export interface MessageAttrs {
   can_steer?: boolean;
   stopped_run_id?: string;
   stopped_runs?: string[];
+  stopped_before_output?: boolean;
   turn_status?: 'stopped';
   client_request_id?: string;
   submission_fingerprint?: string;

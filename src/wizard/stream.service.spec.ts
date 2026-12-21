@@ -20,6 +20,7 @@ import { IS_SAVE_PENDING, saveGateKey } from 'omniboxd/wizard/save-gate';
 import {
   collectPausedResumeBehaviors,
   StreamService,
+  wizardHistory,
 } from 'omniboxd/wizard/stream.service';
 import { getStreamKey } from 'omniboxd/wizard/stream-key';
 import { WizardController } from 'omniboxd/wizard/wizard.controller';
@@ -7902,6 +7903,31 @@ describe('save preemption stop helper', () => {
     );
   });
 
+  it('joins duplicate stops until the original write completes', async () => {
+    const service = createService({});
+    const session = sessionFor(key);
+    const persist = jest
+      .spyOn(service as any, 'persistSessionStop')
+      .mockResolvedValue({ id: 'anchor' });
+    const first = (service as any).stopSession(session);
+    const second = (service as any).stopSession(session);
+    expect(second).toBe(first);
+    await expect(second).resolves.toEqual({ id: 'anchor' });
+    expect(persist).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not acknowledge an unconfirmed stop or abort a pending query insert', async () => {
+    const service = createService({});
+    const session = { ...sessionFor(key), handlerContext: {} };
+    jest.spyOn(service as any, 'waitForAdmission').mockResolvedValue(undefined);
+    const stop = jest.spyOn(service as any, 'stopSession');
+    await expect(
+      (service as any).stopSessionAfterAdmission(session),
+    ).rejects.toThrow('Stop pending query admission');
+    expect(session).toMatchObject({ stopRequested: true });
+    expect(stop).not.toHaveBeenCalled();
+  });
+
   it('waits for admission on a control-channel stop', async () => {
     const service = createService({});
     const session = {
@@ -8105,5 +8131,50 @@ describe('StreamService approval state', () => {
       'unknown',
     );
     expect(hasChildren).not.toHaveBeenCalled();
+  });
+});
+
+describe('stopped turn history', () => {
+  it('retains the first question without sending a fake answer or mutating the branch', () => {
+    const rows = [
+      {
+        id: 'u1',
+        message: { role: 'user', content: '1+1?' },
+        attrs: { user_context: { lang: 'en' } },
+      },
+      {
+        id: 'a1',
+        parentId: 'u1',
+        message: { role: 'assistant', content: '' },
+        status: 'stopped',
+        attrs: { stopped_before_output: true },
+      },
+      { id: 'u2', parentId: 'a1', message: { role: 'user', content: '2+2?' } },
+      {
+        id: 'a2',
+        parentId: 'u2',
+        message: { role: 'assistant', content: '4' },
+      },
+      {
+        id: 'u3',
+        parentId: 'a2',
+        message: { role: 'user', content: 'What about the first question?' },
+      },
+    ];
+    const history = wizardHistory(rows as never);
+    expect(history.map((m) => m.message.content)).toEqual([
+      '1+1?',
+      '2+2?',
+      '4',
+      'What about the first question?',
+    ]);
+    expect(history[0].attrs?.user_context).toEqual({
+      lang: 'en',
+      history_only: true,
+      turn_status: 'cancelled_before_output',
+    });
+    expect(rows[0].attrs?.user_context).toEqual({ lang: 'en' });
+    rows[1].message.content = 'partial';
+    expect(wizardHistory(rows as never)).toHaveLength(5);
   });
 });

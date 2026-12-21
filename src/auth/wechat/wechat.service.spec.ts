@@ -25,6 +25,7 @@ function build() {
       type: 'open',
       redirectUrl: 'https://omnibox.pro/callback',
     }),
+    generateState: jest.fn().mockResolvedValue('s'),
     deleteState: jest.fn(),
     updateState: jest.fn().mockResolvedValue(undefined),
     getValidUsername: jest.fn().mockResolvedValue('alice'),
@@ -195,6 +196,60 @@ describe('WechatService new-user registration namespace', () => {
       });
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(socialService.deleteState).toHaveBeenCalledWith('state-1');
+    },
+  );
+
+  it.each(['success', 'retry', 'offline', 'existing', 'slow'])(
+    'binds H5 signup to its device state before polling: %s',
+    async (mode) => {
+      const { service, socialService, userService } = build();
+      socialService.getState.mockResolvedValue({ type: 'weixin' });
+      await service.authUrl(
+        'h5',
+        undefined,
+        undefined,
+        'device',
+        '123456',
+        'link',
+      );
+      const enroll = jest
+        .fn()
+        .mockResolvedValue({ requires_phone_binding: true });
+      if (mode === 'slow') enroll.mockReturnValue(new Promise(() => {}));
+      if (mode === 'retry') enroll.mockRejectedValueOnce(new Error('busy'));
+      if (mode === 'offline') enroll.mockRejectedValue(new Error('offline'));
+      if (mode === 'existing')
+        userService.findByLoginId.mockResolvedValue({
+          id: 'user-1',
+          username: 'alice',
+        });
+      service.onH5Signup = enroll;
+      jest
+        .spyOn(global, 'fetch')
+        .mockResolvedValueOnce(Response.json({ openid: 'mini-openid' }));
+      await service.completeMiniProgramState('s', 'code', undefined, 'device');
+      await service.completeMiniProgramState('s', 'code', undefined, 'device');
+      if (mode === 'existing') {
+        expect(enroll).not.toHaveBeenCalled();
+        return;
+      }
+      expect(enroll).toHaveBeenCalledTimes(
+        mode === 'success' || mode === 'slow' ? 1 : 2,
+      );
+      expect(enroll).toHaveBeenCalledWith(
+        'user-1',
+        expect.objectContaining({ code: '123456', source: 'link' }),
+      );
+      await expect(service.checkState('s', 'other')).rejects.toThrow();
+      const { user } = await service.checkState('s', 'device');
+      expect(user?.invite).toEqual({
+        code: '123456',
+        source: 'link',
+        result:
+          mode === 'offline' || mode === 'slow'
+            ? undefined
+            : { requires_phone_binding: true },
+      });
     },
   );
 

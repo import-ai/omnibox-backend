@@ -1,9 +1,14 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { createHash, timingSafeEqual } from 'crypto';
 import { I18nService } from 'nestjs-i18n';
-import { WechatCheckResponseDto } from 'omniboxd/auth/dto/wechat-login.dto';
+import {
+  H5Invite,
+  WechatCheckResponseDto,
+} from 'omniboxd/auth/dto/wechat-login.dto';
 import { SocialService } from 'omniboxd/auth/social.service';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { NamespacesService } from 'omniboxd/namespaces/namespaces.service';
@@ -173,11 +178,15 @@ export class WechatService {
     };
   }
 
+  onH5Signup?: (id: string, invite: H5Invite) => Promise<H5Invite['result']>;
+
   async authUrl(
     source: 'h5' | 'web' = 'web',
     h5Redirect?: string,
     redirectUrl?: string,
     deviceToken?: string,
+    code?: string,
+    inviteSource?: string,
   ): Promise<string> {
     const state = await this.socialService.generateState(
       'weixin',
@@ -190,6 +199,14 @@ export class WechatService {
       stateInfo['source'] = source;
       if (deviceToken) {
         stateInfo.deviceTokenHash = this.hashDeviceToken(deviceToken);
+        if (source === 'h5' && typeof inviteSource === 'string') {
+          const from =
+            inviteSource === 'link' || inviteSource === 'qr_code'
+              ? inviteSource
+              : 'manual';
+          const valid = typeof code === 'string' && /^\d{6}$/.test(code);
+          stateInfo.invite = { code: valid ? code : '', source: from };
+        }
       }
       if (h5Redirect) {
         stateInfo['h5_redirect'] = h5Redirect;
@@ -219,6 +236,7 @@ export class WechatService {
           id: userInfo.id,
           access_token: userInfo.access_token,
           is_new_user: userInfo.is_new_user === true,
+          invite: userInfo.invite,
         },
       };
     }
@@ -258,7 +276,21 @@ export class WechatService {
       access_token: loginData.access_token,
       is_new_user: loginData.is_new_user,
     };
-    stateInfo.userInfo = user;
+    const invite = user.is_new_user ? stateInfo.invite : undefined;
+    const enroll = this.onH5Signup;
+    if (invite && enroll) {
+      try {
+        const attempt = () => enroll(user.id, invite);
+        // Do not block sign-in on a slow campaign service.
+        invite.result = await Promise.race([
+          attempt().catch(() => delay(250).then(attempt)),
+          delay(2000, undefined, { ref: false }),
+        ]);
+      } catch {
+        this.logger.warn('H5 signup attribution pending browser retry');
+      }
+    }
+    stateInfo.userInfo = { ...user, invite };
     await this.socialService.updateState(state, stateInfo);
     return user;
   }

@@ -167,6 +167,14 @@ describe('AuthService sign-up namespace', () => {
       id: 'user-1',
       access_token: 'jwt-1',
       namespaceId: 'team-ns',
+      is_new_user: true,
+    });
+    userService.findByEmail.mockResolvedValue({
+      id: 'user-1',
+      username: 'alice',
+    });
+    await expect(service.acceptInvite('invite-token')).resolves.toMatchObject({
+      is_new_user: false,
     });
     expect(userService.create).toHaveBeenCalled();
     expect(namespaceService.createUserNamespace).toHaveBeenCalledTimes(1);

@@ -11,6 +11,8 @@ function build() {
       username: 'alice',
     }),
     updateBindingMetadata: jest.fn(),
+    updateUserBindingWhenMetadataEmpty: jest.fn(),
+    bindingExistUser: jest.fn().mockResolvedValue({ id: 'user-old' }),
   };
   const namespaceService = {
     createUserNamespace: jest.fn().mockResolvedValue({ id: 'ns-1' }),
@@ -23,6 +25,7 @@ function build() {
       type: 'open',
       redirectUrl: 'https://omnibox.pro/callback',
     }),
+    deleteState: jest.fn(),
     updateState: jest.fn().mockResolvedValue(undefined),
     getValidUsername: jest.fn().mockResolvedValue('alice'),
   };
@@ -48,7 +51,7 @@ function build() {
     { t: (key: string) => key } as never,
     socialService as never,
   );
-  return { service, manager, userService, namespaceService };
+  return { service, manager, userService, namespaceService, socialService };
 }
 
 function wechatOAuthResponses() {
@@ -74,7 +77,11 @@ describe('WechatService new-user registration namespace', () => {
 
     await expect(
       service.handleCallback('code-1', 'state-1', '', 'zh'),
-    ).resolves.toMatchObject({ id: 'user-1', access_token: 'jwt-1' });
+    ).resolves.toMatchObject({
+      id: 'user-1',
+      access_token: 'jwt-1',
+      is_new_user: true,
+    });
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(manager.update).toHaveBeenCalledWith(expect.anything(), 'user-1', {
@@ -111,7 +118,11 @@ describe('WechatService new-user registration namespace', () => {
 
     await expect(
       service.miniProgramLogin('code-1', 'zh'),
-    ).resolves.toMatchObject({ id: 'user-1', access_token: 'jwt-1' });
+    ).resolves.toMatchObject({
+      id: 'user-1',
+      access_token: 'jwt-1',
+      is_new_user: true,
+    });
     expect(manager.update).toHaveBeenCalledWith(expect.anything(), 'user-1', {
       registrationNamespaceId: 'ns-1',
     });
@@ -130,7 +141,73 @@ describe('WechatService new-user registration namespace', () => {
 
     await expect(
       service.handleCallback('code-1', 'state-1', '', 'zh'),
-    ).resolves.toMatchObject({ id: 'user-old' });
+    ).resolves.toMatchObject({ id: 'user-old', is_new_user: false });
     expect(manager.update).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])(
+    'does not treat binding as signup (already bound: %s)',
+    async (bound) => {
+      const { service, userService } = build();
+      if (bound)
+        userService.findByLoginId.mockResolvedValue({ id: 'user-old' });
+      const [token, profile] = wechatOAuthResponses();
+      jest
+        .spyOn(global, 'fetch')
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce(profile);
+      await expect(
+        service.handleCallback('code-1', 'state-1', 'user-old'),
+      ).resolves.toMatchObject({
+        isBinding: true,
+        is_new_user: false,
+      });
+    },
+  );
+
+  it.each([true, false])(
+    'preserves mini-program signup status through retries and polling (new: %s)',
+    async (isNew) => {
+      const { service, userService, socialService } = build();
+      socialService.getState.mockResolvedValue({ type: 'weixin' });
+      if (!isNew)
+        userService.findByLoginId.mockResolvedValue({
+          id: 'user-1',
+          username: 'alice',
+        });
+      const fetchMock = jest
+        .spyOn(global, 'fetch')
+        .mockResolvedValueOnce(Response.json({ openid: 'mini-openid' }));
+      const user = { id: 'user-1', access_token: 'jwt-1', is_new_user: isNew };
+      await expect(
+        service.completeMiniProgramState('state-1', 'code-1'),
+      ).resolves.toEqual(user);
+      const saved = socialService.updateState.mock.calls[0][1];
+      socialService.getState.mockResolvedValue(
+        JSON.parse(JSON.stringify(saved)),
+      );
+      await expect(
+        service.completeMiniProgramState('state-1', 'code-1'),
+      ).resolves.toEqual(user);
+      await expect(service.checkState('state-1')).resolves.toEqual({
+        status: 'success',
+        user,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(socialService.deleteState).toHaveBeenCalledWith('state-1');
+    },
+  );
+
+  it('does not infer signup from a legacy cached session', async () => {
+    const { service, socialService } = build();
+    const userInfo = { id: 'user-old', access_token: 'jwt-1' };
+    socialService.getState.mockResolvedValue({ type: 'weixin', userInfo });
+    await expect(
+      service.completeMiniProgramState('state-1', 'code-1'),
+    ).resolves.toEqual({ ...userInfo, is_new_user: false });
+    await expect(service.checkState('state-1')).resolves.toEqual({
+      status: 'success',
+      user: { ...userInfo, is_new_user: false },
+    });
   });
 });

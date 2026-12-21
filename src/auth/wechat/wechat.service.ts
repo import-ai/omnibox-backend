@@ -210,9 +210,7 @@ export class WechatService {
     }
     this.assertDeviceToken(stateInfo.deviceTokenHash, deviceToken);
 
-    const userInfo = stateInfo.userInfo as
-      | { id?: string; access_token?: string }
-      | undefined;
+    const { userInfo } = stateInfo;
     if (userInfo?.id && userInfo?.access_token) {
       await this.socialService.deleteState(state);
       return {
@@ -220,6 +218,7 @@ export class WechatService {
         user: {
           id: userInfo.id,
           access_token: userInfo.access_token,
+          is_new_user: userInfo.is_new_user === true,
         },
       };
     }
@@ -232,7 +231,7 @@ export class WechatService {
     code: string,
     lang?: string,
     deviceToken?: string,
-  ): Promise<{ id: string; access_token: string }> {
+  ): Promise<{ id: string; access_token: string; is_new_user: boolean }> {
     const stateInfo = await this.socialService.getState(state);
     if (!stateInfo || stateInfo.type !== 'weixin') {
       const message = this.i18n.t('auth.errors.invalidStateIdentifier');
@@ -244,23 +243,24 @@ export class WechatService {
     }
     this.assertDeviceToken(stateInfo.deviceTokenHash, deviceToken);
 
-    const userInfo = stateInfo.userInfo as
-      | { id?: string; access_token?: string }
-      | undefined;
+    const { userInfo } = stateInfo;
     if (userInfo?.id && userInfo?.access_token) {
       return {
         id: userInfo.id,
         access_token: userInfo.access_token,
+        is_new_user: userInfo.is_new_user === true,
       };
     }
 
     const loginData = await this.resolveMiniProgramLogin(code, lang);
-    stateInfo.userInfo = {
+    const user = {
       id: loginData.id,
       access_token: loginData.access_token,
+      is_new_user: loginData.is_new_user,
     };
+    stateInfo.userInfo = user;
     await this.socialService.updateState(state, stateInfo);
-    return stateInfo.userInfo;
+    return user;
   }
 
   async handleCallback(
@@ -305,6 +305,7 @@ export class WechatService {
         );
         const returnValue = {
           isBinding: true,
+          is_new_user: false,
           id: wechatUser.id,
           access_token: this.jwtService.sign({
             sub: wechatUser.id,
@@ -326,6 +327,7 @@ export class WechatService {
       });
       const returnValue = {
         isBinding: true,
+        is_new_user: false,
         id: existingUser.id,
         access_token: this.jwtService.sign({
           sub: existingUser.id,
@@ -342,6 +344,7 @@ export class WechatService {
     const wechatUser = await this.userService.findByLoginId(userData.unionid);
     if (wechatUser) {
       const returnValue = {
+        is_new_user: false,
         id: wechatUser.id,
         access_token: this.jwtService.sign({
           sub: wechatUser.id,
@@ -384,6 +387,7 @@ export class WechatService {
         registrationNamespaceId: namespace.id,
       });
       const returnValue = {
+        is_new_user: true,
         id: wechatUser.id,
         access_token: this.jwtService.sign({
           sub: wechatUser.id,
@@ -688,7 +692,12 @@ export class WechatService {
   private async resolveMiniProgramLogin(
     code: string,
     lang?: string,
-  ): Promise<any> {
+  ): Promise<{
+    id: string;
+    username: string;
+    access_token: string;
+    is_new_user: boolean;
+  }> {
     if (!this.miniProgramAppId || !this.miniProgramAppSecret) {
       const message = this.i18n.t('auth.errors.miniProgramNotConfigured', {
         defaultValue: 'WeChat MiniProgram is not configured',
@@ -749,6 +758,7 @@ export class WechatService {
       });
 
       return {
+        is_new_user: false,
         id: wechatUser.id,
         username: wechatUser.username,
         access_token: this.jwtService.sign({
@@ -789,6 +799,7 @@ export class WechatService {
         registrationNamespaceId: namespace.id,
       });
       return {
+        is_new_user: true,
         id: wechatUser.id,
         username: wechatUser.username,
         access_token: this.jwtService.sign({

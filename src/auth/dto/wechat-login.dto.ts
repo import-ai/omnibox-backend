@@ -8,5 +8,6 @@ export class WechatCheckResponseDto {
   user?: {
     id: string;
     access_token: string;
+    is_new_user?: boolean;
   };
 }

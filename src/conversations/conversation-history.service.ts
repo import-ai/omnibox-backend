@@ -88,6 +88,8 @@ export class ConversationHistoryService {
     const nodes = await this.dataSource.query<BranchNode[]>(
       `
       SELECT id, parent_id, status, message->>'role' AS role,
+        COALESCE(attrs->>'answer_phase', attrs->'context'->>'answer_phase') AS answer_phase,
+        COALESCE(attrs->>'stopped_before_output' = 'true', false) AS stopped_before_output,
         COALESCE(length(trim(message->>'content')) > 0, false) AS has_content,
         COALESCE(jsonb_array_length(message->'tool_calls') > 0, false) AS has_tool_calls,
         COALESCE(jsonb_array_length(attrs->'tool_call'->'decisions') > 0, false) AS is_decision

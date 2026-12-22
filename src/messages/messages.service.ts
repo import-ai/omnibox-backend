@@ -786,6 +786,42 @@ export class MessagesService {
         }
         await repo.save(message);
       }
+      // Serialize with create() on the same turn lock. Use the fresh rows,
+      // not the branch snapshot: BOS may have won the race with Stop.
+      if (
+        activeRun &&
+        runId &&
+        branch[0].id === turn.id &&
+        !turn.attrs?.tool_call?.decisions?.length &&
+        !turn.attrs?.tool_call?.interrupts?.length &&
+        !unresolved
+      ) {
+        const reply = scoped.find(
+          (m) =>
+            m.attrs?.turn_id === turn.id &&
+            m.attrs?.turn_run_id === runId &&
+            m.id !== turn.id,
+        );
+        if (reply?.attrs?.stopped_before_output) return reply;
+        if (!reply && !scoped.some((m) => m.parentId === turn.id)) {
+          return repo.save(
+            repo.create({
+              conversationId,
+              userId: turn.userId,
+              parentId: turn.id,
+              message: { role: OpenAIMessageRole.ASSISTANT, content: '' },
+              status: MessageStatus.STOPPED,
+              attrs: {
+                turn_id: turn.id,
+                turn_run_id: runId,
+                turn_status: 'stopped',
+                stopped_run_id: runId,
+                stopped_before_output: true,
+              },
+            }),
+          );
+        }
+      }
       const stopped = await repo.findOneBy({ id: branch[0].id });
       const timing = stopped?.attrs?.answer_timing;
       if (stopped && timing && ['running', 'paused'].includes(timing.status)) {

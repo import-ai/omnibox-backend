@@ -216,7 +216,67 @@ describe('stopped turn persistence', () => {
         false,
       ),
     ).rejects.toMatchObject({ code: 'STREAM_CANCELED' });
-    expect(rows).toHaveLength(1);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatchObject({
+      parentId: 'q',
+      status: S.STOPPED,
+      message: { role: R.ASSISTANT, content: '' },
+      attrs: {
+        turn_id: 'q',
+        turn_run_id: 'early-run',
+        stopped_before_output: true,
+      },
+    });
+    await service.stopRunning('n', 'c', undefined, 'q', {
+      id: 'early-run',
+      queryId: 'q',
+    });
+    expect(rows).toHaveLength(2);
+  });
+
+  it('does not manufacture a reply for an approval or an existing partial answer', async () => {
+    const decision = fixture([
+      row('d', null, R.USER, S.SUCCESS, {
+        tool_call: { decisions: [{ type: 'approve' }] },
+      }),
+    ]);
+    await decision.service.stopRunning('n', 'c', undefined, 'd', {
+      id: 'resume',
+      queryId: 'd',
+    });
+    expect(decision.rows).toHaveLength(1);
+    const partial = row('a', 'q', R.ASSISTANT, S.STREAMING, {
+      turn_id: 'q',
+      turn_run_id: 'run',
+    });
+    partial.message.content = 'partial';
+    const answer = fixture([row('q', null, R.USER), partial]);
+    await answer.service.stopRunning('n', 'c', undefined, 'a', {
+      id: 'run',
+      queryId: 'q',
+    });
+    expect(answer.rows).toHaveLength(2);
+    expect(answer.rows[1]).toMatchObject({
+      status: S.STOPPED,
+      message: { content: 'partial' },
+    });
+  });
+
+  it('does not insert a second reply if BOS won before the turn lock', async () => {
+    const { service, rows } = fixture([
+      row('q', null, R.USER),
+      row('a', 'q', R.ASSISTANT, S.STREAMING, {
+        turn_id: 'q',
+        turn_run_id: 'run',
+      }),
+    ]);
+    await service.stopRunning('n', 'c', undefined, 'q', {
+      id: 'run',
+      queryId: 'q',
+    });
+    expect(rows).toHaveLength(2);
+    expect(rows[1].status).toBe(S.STOPPED);
+    expect(rows[1].attrs?.stopped_before_output).toBeUndefined();
   });
 });
 

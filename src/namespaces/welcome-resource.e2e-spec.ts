@@ -96,11 +96,22 @@ describe('Welcome resource (e2e)', () => {
     expect(welcome.read_only).toBe(false);
     expect(welcome.attrs).toMatchObject({ origin: 'welcome' });
 
-    expect(await getWelcomeContent(user)).toBe(WELCOME_CONTENT.zh.content);
-    // The zh markup carries text-color spans that must survive verbatim.
-    expect(WELCOME_CONTENT.zh.content).toContain(
-      '[[text-color color="var(--tt-color-text)"]',
+    const content = await getWelcomeContent(user);
+    expect(content).toBe(WELCOME_CONTENT.zh.content);
+    expect(content).toContain('[[text-color color="var(--tt-color-text)"]');
+    const links = [...content.matchAll(/\]\((https:[^)]+)\)/g)].map(
+      (match) => match[1],
     );
+    expect(links.slice(0, 2)).toEqual([
+      'https://www.omnibox.pro/docs/zh-cn/applications/wechat-ai-assistant',
+      'https://www.omnibox.pro/docs/zh-cn/applications/wechat-assistant',
+    ]);
+    expect(content).toContain('每周五下午 5 点提醒我交周报。');
+    expect(content).toContain('omnibox-ai/agent-2-1#agent-memory');
+    expect(content).toContain('knowledge-base/collaborations#share-documents');
+    // New users cannot access attachments from the editorial namespace.
+    expect(content).toContain('<img src="https://www.omnibox.pro/docs/assets/');
+    expect(content).not.toContain('/attachments/');
   });
 
   it('creates the Chinese welcome doc for body lang: zh-CN', async () => {

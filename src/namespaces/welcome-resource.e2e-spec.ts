@@ -110,7 +110,9 @@ describe('Welcome resource (e2e)', () => {
     expect(content).toContain('omnibox-ai/agent-2-1#agent-memory');
     expect(content).toContain('knowledge-base/collaborations#share-documents');
     // New users cannot access attachments from the editorial namespace.
-    expect(content).toContain('<img src="https://www.omnibox.pro/docs/assets/');
+    expect(content).toContain(
+      '<img src="https://www.omnibox.pro/docs/static/wechat-group.png"',
+    );
     expect(content).not.toContain('/attachments/');
   });
 

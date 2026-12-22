@@ -67,7 +67,7 @@ const WELCOME_CONTENT_ZH = `**小黑 OmniBox —— 随时随地，万物变成�
 - 加入 [++黑友社区++](https://www.omnibox.pro/community/)，交流使用心得，一起让小黑变得更好
 - 扫码加入小黑 OmniBox 微信用户群
 
-<img src="https://www.omnibox.pro/docs/assets/wechat-group.CyZQEDF4.png" alt="小黑 OmniBox 微信用户群二维码" width="200" data-align="center" />
+<img src="https://www.omnibox.pro/docs/static/wechat-group.png" alt="小黑 OmniBox 微信用户群二维码" width="200" data-align="center" />
 
 `;
 

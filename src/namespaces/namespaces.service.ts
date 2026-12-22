@@ -44,10 +44,11 @@ import {
   freezeMemberDisplayNames,
   lockMemberUser,
 } from './member-display-names';
-import { WELCOME_CONTENT } from './welcome-content';
+import { createWelcomeContent } from './welcome-content';
 
 @Injectable()
 export class NamespacesService {
+  private readonly welcomeContent: ReturnType<typeof createWelcomeContent>;
   private readonly proUrl: string | undefined;
 
   constructor(
@@ -73,6 +74,9 @@ export class NamespacesService {
     configService: ConfigService,
     private readonly resourceContributorsService: ResourceContributorsService,
   ) {
+    this.welcomeContent = createWelcomeContent(
+      configService.get<string>('OBB_BASE_URL'),
+    );
     this.proUrl = configService.get<string>('OBB_PRO_URL');
   }
 
@@ -235,8 +239,8 @@ export class NamespacesService {
     // param arrives here as an array rather than a string.
     const requestedLang = [lang ?? I18nContext.current()?.lang].flat()[0];
     const welcome = requestedLang?.startsWith('zh')
-      ? WELCOME_CONTENT.zh
-      : WELCOME_CONTENT.en;
+      ? this.welcomeContent.zh
+      : this.welcomeContent.en;
     const privateRootId = await this.getPrivateRootId(
       userId,
       namespace.id,

@@ -3,7 +3,7 @@ import { ResourceType } from 'omniboxd/resources/entities/resource.entity';
 import * as request from 'supertest';
 import { randomString, TestClient } from 'test/test-client';
 
-import { WELCOME_CONTENT } from './welcome-content';
+import { createWelcomeContent } from './welcome-content';
 
 interface SignedUpUser {
   namespaceId: string;
@@ -13,10 +13,20 @@ interface SignedUpUser {
 }
 
 describe('Welcome resource (e2e)', () => {
+  const baseUrl = 'https://test.omnibox.pro/';
+  const expectedContent = createWelcomeContent(baseUrl);
   let client: TestClient;
 
   beforeAll(async () => {
-    client = await TestClient.create();
+    const env = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      OBB_BASE_URL: baseUrl,
+    });
+    try {
+      client = await TestClient.create();
+    } finally {
+      env.restore();
+    }
   });
 
   afterAll(async () => {
@@ -90,14 +100,14 @@ describe('Welcome resource (e2e)', () => {
     expect(user.children).toHaveLength(1);
     const [welcome] = user.children;
     expect(welcome.resource_type).toBe(ResourceType.DOC);
-    expect(welcome.name).toBe(WELCOME_CONTENT.zh.name);
+    expect(welcome.name).toBe(expectedContent.zh.name);
     expect(welcome.parent_id).toBe(user.privateRootId);
     // The doc is a normal editable resource, not a read-only system resource.
     expect(welcome.read_only).toBe(false);
     expect(welcome.attrs).toMatchObject({ origin: 'welcome' });
 
     const content = await getWelcomeContent(user);
-    expect(content).toBe(WELCOME_CONTENT.zh.content);
+    expect(content).toBe(expectedContent.zh.content);
     expect(content).toContain('[[text-color color="var(--tt-color-text)"]');
     const links = [...content.matchAll(/\]\((https:[^)]+)\)/g)].map(
       (match) => match[1],
@@ -111,7 +121,7 @@ describe('Welcome resource (e2e)', () => {
     expect(content).toContain('knowledge-base/collaborations#share-documents');
     // New users cannot access attachments from the editorial namespace.
     expect(content).toContain(
-      '<img src="https://www.omnibox.pro/docs/static/wechat-group.png"',
+      '<img src="https://test.omnibox.pro/docs/static/wechat-group.png"',
     );
     expect(content).not.toContain('/attachments/');
   });
@@ -120,8 +130,8 @@ describe('Welcome resource (e2e)', () => {
     const user = await signUpWithLang(undefined, '', 'zh-CN');
 
     expect(user.children).toHaveLength(1);
-    expect(user.children[0].name).toBe(WELCOME_CONTENT.zh.name);
-    expect(await getWelcomeContent(user)).toBe(WELCOME_CONTENT.zh.content);
+    expect(user.children[0].name).toBe(expectedContent.zh.name);
+    expect(await getWelcomeContent(user)).toBe(expectedContent.zh.content);
   });
 
   it('creates the English welcome doc for x-lang: en', async () => {
@@ -130,11 +140,11 @@ describe('Welcome resource (e2e)', () => {
     expect(user.children).toHaveLength(1);
     const [welcome] = user.children;
     expect(welcome.resource_type).toBe(ResourceType.DOC);
-    expect(welcome.name).toBe(WELCOME_CONTENT.en.name);
+    expect(welcome.name).toBe(expectedContent.en.name);
     expect(welcome.parent_id).toBe(user.privateRootId);
     expect(welcome.read_only).toBe(false);
 
-    expect(await getWelcomeContent(user)).toBe(WELCOME_CONTENT.en.content);
+    expect(await getWelcomeContent(user)).toBe(expectedContent.en.content);
   });
 
   it('handles a repeated lang query param', async () => {
@@ -144,7 +154,7 @@ describe('Welcome resource (e2e)', () => {
     const user = await signUpWithLang(undefined, '?lang=zh&lang=en');
 
     expect(user.children).toHaveLength(1);
-    expect(user.children[0].name).toBe(WELCOME_CONTENT.zh.name);
+    expect(user.children[0].name).toBe(expectedContent.zh.name);
   });
 
   it('falls back to English when no language header is sent', async () => {
@@ -153,8 +163,8 @@ describe('Welcome resource (e2e)', () => {
     expect(user.children).toHaveLength(1);
     const [welcome] = user.children;
     expect(welcome.resource_type).toBe(ResourceType.DOC);
-    expect(welcome.name).toBe(WELCOME_CONTENT.en.name);
+    expect(welcome.name).toBe(expectedContent.en.name);
 
-    expect(await getWelcomeContent(user)).toBe(WELCOME_CONTENT.en.content);
+    expect(await getWelcomeContent(user)).toBe(expectedContent.en.content);
   });
 });

@@ -1,7 +1,7 @@
 /**
- * Hardcoded content of the welcome doc created in a new user's private root.
+ * Template content of the welcome doc created in a new user's private root.
  *
- * Keep this file free of logic: language selection happens at the call site in
+ * Language selection happens at the call site in
  * {@link NamespacesService.createUserNamespace}.
  */
 
@@ -67,7 +67,7 @@ const WELCOME_CONTENT_ZH = `**小黑 OmniBox —— 随时随地，万物变成�
 - 加入 [++黑友社区++](https://www.omnibox.pro/community/)，交流使用心得，一起让小黑变得更好
 - 扫码加入小黑 OmniBox 微信用户群
 
-<img src="https://www.omnibox.pro/docs/static/wechat-group.png" alt="小黑 OmniBox 微信用户群二维码" width="200" data-align="center" />
+<img src="\${OBB_BASE_URL}/docs/static/wechat-group.png" alt="小黑 OmniBox 微信用户群二维码" width="200" data-align="center" />
 
 `;
 
@@ -117,13 +117,26 @@ Ready to begin? Save your first item to OmniBox.
 
 `;
 
-export const WELCOME_CONTENT = {
-  zh: {
-    name: '👏 Hi，欢迎来到小黑 OmniBox',
-    content: WELCOME_CONTENT_ZH,
-  },
-  en: {
-    name: '👏 Hi, welcome to OmniBox',
-    content: WELCOME_CONTENT_EN,
-  },
-};
+// Self-hosted sites may not serve OmniBox Docs. Only use known hosted origins.
+const previewOrigins = new Set([
+  'https://test.omnibox.pro',
+  'https://test-1.omnibox.pro',
+  'https://pre.omnibox.pro',
+]);
+
+export function createWelcomeContent(baseUrl?: string) {
+  const origin = baseUrl?.trim().replace(/\/+$/, '') ?? '';
+  const qrOrigin = previewOrigins.has(origin)
+    ? origin
+    : 'https://www.omnibox.pro';
+  return {
+    zh: {
+      name: '👏 Hi，欢迎来到小黑 OmniBox',
+      content: WELCOME_CONTENT_ZH.replace('${OBB_BASE_URL}', qrOrigin),
+    },
+    en: {
+      name: '👏 Hi, welcome to OmniBox',
+      content: WELCOME_CONTENT_EN,
+    },
+  };
+}

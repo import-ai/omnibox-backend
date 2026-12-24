@@ -1,4 +1,9 @@
+import {
+  Resource,
+  ResourceType,
+} from 'omniboxd/resources/entities/resource.entity';
 import { TestClient } from 'test/test-client';
+import { DataSource } from 'typeorm';
 
 export const uploadLanguageDatasets = [
   { filename: 'english.txt', content: 'English content.' },
@@ -37,6 +42,53 @@ describe('FileResourcesController (e2e)', () => {
       expect(response.status).toBe(201);
     },
   );
+
+  it('creates a shared upload once across concurrent retries and a later move', async () => {
+    const url = `/api/v1/namespaces/${client.namespace.id}/resources`;
+    const parentId = client.namespace.root_resource_id;
+    const name = 'shared.jpg';
+    const upload = await client
+      .post(url + '/files')
+      .send({ name, mimetype: 'image/jpeg', size: 1024 })
+      .expect(201);
+    const fileId = upload.body.id;
+    const retry = () =>
+      client.post(url).send({
+        name,
+        parentId,
+        file_id: fileId,
+        resourceType: ResourceType.FILE,
+        attrs: { share_task_id: 'photo-1' },
+      });
+
+    const [first, concurrent] = await Promise.all([
+      retry().expect(201),
+      retry().expect(201),
+    ]);
+    expect(concurrent.body.id).toEqual(first.body.id);
+    const folder = await client
+      .post(url)
+      .send({
+        name: 'Photos',
+        parentId,
+        resourceType: ResourceType.FOLDER,
+        attrs: {},
+      })
+      .expect(201);
+    await client
+      .post(`${url}/${first.body.id}/move/${folder.body.id}`)
+      .expect(201);
+    expect((await retry().expect(201)).body.id).toEqual(first.body.id);
+    const resources = client.app.get(DataSource).getRepository(Resource);
+    const where = { namespaceId: client.namespace.id, fileId };
+    expect(await resources.countBy(where)).toBe(1);
+    expect((await resources.findOneByOrFail(where)).parentId).toBe(
+      folder.body.id,
+    );
+    await resources.softDelete(first.body.id);
+    await retry().expect(404);
+    expect(await resources.count({ where, withDeleted: true })).toBe(1);
+  });
 
   test.each(uploadLanguageDatasets)(
     'upload and download file: $filename',

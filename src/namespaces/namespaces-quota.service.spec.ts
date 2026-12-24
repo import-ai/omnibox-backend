@@ -1,29 +1,43 @@
 import { HttpStatus } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Span, trace } from '@opentelemetry/api';
+import { I18nService } from 'nestjs-i18n';
 
 import { NamespaceTier } from './dto/namespace-tier.enum';
 import { NamespaceSubscriptionValidityDto } from './dto/namespace-usage.dto';
 import { NamespacesQuotaService } from './namespaces-quota.service';
 
 describe('NamespacesQuotaService', () => {
-  const createService = (proUrl = 'https://pro.example.com') =>
-    new NamespacesQuotaService({
-      get: jest.fn().mockReturnValue(proUrl),
-    } as unknown as ConfigService);
+  const createService = (proUrl: string | null = 'https://pro.example.com') =>
+    new NamespacesQuotaService(
+      {
+        get: jest.fn().mockReturnValue(proUrl),
+      } as unknown as ConfigService,
+      { t: (key: string) => key } as I18nService,
+    );
 
   afterEach(() => {
     jest.restoreAllMocks();
   });
 
   it('uses the current 10 MB Basic upload limit without a Pro backend', async () => {
-    const service = new NamespacesQuotaService({
-      get: jest.fn().mockReturnValue(undefined),
-    } as unknown as ConfigService);
+    const service = createService(null);
     await expect(
       service.getNamespaceUsage('namespace-id'),
     ).resolves.toMatchObject({
       fileUploadSizeLimit: 10 * 1024 * 1024,
+    });
+  });
+
+  it('enforces read-only usage only when a write is requested', async () => {
+    const service = createService();
+    jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ readonly: true }),
+    } as Response);
+    await expect(service.assertWritable('namespace-id')).rejects.toMatchObject({
+      code: 'STORAGE_QUOTA_EXCEEDED',
+      status: HttpStatus.FORBIDDEN,
     });
   });
 
@@ -94,9 +108,7 @@ describe('NamespacesQuotaService', () => {
   });
 
   it('returns basic when the pro backend is not configured', async () => {
-    const service = new NamespacesQuotaService({
-      get: jest.fn().mockReturnValue(undefined),
-    } as unknown as ConfigService);
+    const service = createService(null);
 
     await expect(service.getNamespaceTier('namespace-id')).resolves.toBe(
       NamespaceTier.BASIC,

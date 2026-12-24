@@ -2,6 +2,7 @@ import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
+import { File as ResourceFile } from 'omniboxd/files/entities/file.entity';
 import { FilesService } from 'omniboxd/files/files.service';
 import { CreateResourceDto } from 'omniboxd/namespace-resources/dto/create-resource.dto';
 import { UpdateResourceDto } from 'omniboxd/namespace-resources/dto/update-resource.dto';
@@ -362,6 +363,8 @@ export class NamespaceResourcesService {
     }
 
     const attrs = { ...createReq.attrs };
+    const sharedUpload =
+      typeof attrs.share_task_id === 'string' && attrs.share_task_id.length > 0;
     if (createReq.file_id) {
       if (createReq.resourceType !== ResourceType.FILE) {
         const message = this.i18n.t('resource.errors.invalidResourceType');
@@ -371,10 +374,20 @@ export class NamespaceResourcesService {
           HttpStatus.UNPROCESSABLE_ENTITY,
         );
       }
-      const file = await this.filesService.getFile(
-        namespaceId,
-        createReq.file_id,
-      );
+      // Serialize retries on the upload, independent of the destination folder.
+      const file = sharedUpload
+        ? await manager.findOne(ResourceFile, {
+            where: { id: createReq.file_id, namespaceId, userId },
+            select: {
+              id: true,
+              userId: true,
+              name: true,
+              mimetype: true,
+              shareResourceId: true,
+            },
+            lock: { mode: 'pessimistic_write' },
+          })
+        : await this.filesService.getFile(namespaceId, createReq.file_id);
       if (!file || file.userId !== userId) {
         const message = this.i18n.t('resource.errors.fileNotFound');
         throw new AppException(
@@ -383,12 +396,36 @@ export class NamespaceResourcesService {
           HttpStatus.UNPROCESSABLE_ENTITY,
         );
       }
+      if (sharedUpload && file.shareResourceId) {
+        const existing = await manager.findOneBy(Resource, {
+          namespaceId,
+          id: file.shareResourceId,
+        });
+        if (
+          !existing ||
+          !(await this.permissionsService.userHasPermission(
+            namespaceId,
+            existing.id,
+            userId,
+            ResourcePermission.CAN_VIEW,
+            undefined,
+            manager,
+          ))
+        ) {
+          throw new AppException(
+            this.i18n.t('resource.errors.resourceNotFound'),
+            'RESOURCE_NOT_FOUND',
+            HttpStatus.NOT_FOUND,
+          );
+        }
+        return existing;
+      }
       attrs.filename = file.name;
       attrs.original_name = file.name;
       attrs.mimetype = file.mimetype;
     }
 
-    return await this.resourcesService.createResource(
+    const resource = await this.resourcesService.createResource(
       {
         ...createReq,
         namespaceId,
@@ -401,6 +438,14 @@ export class NamespaceResourcesService {
       tx,
       autoRenameOnConflict,
     );
+    if (sharedUpload && createReq.file_id) {
+      await manager.update(
+        ResourceFile,
+        { id: createReq.file_id, namespaceId, userId },
+        { shareResourceId: resource.id },
+      );
+    }
+    return resource;
   }
 
   async duplicate(userId: string, namespaceId: string, resourceId: string) {

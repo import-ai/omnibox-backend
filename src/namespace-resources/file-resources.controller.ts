@@ -1,4 +1,4 @@
-import { Body, Controller, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Header, Param, Post } from '@nestjs/common';
 import { UserId } from 'omniboxd/decorators/user-id.decorator';
 import { NamespaceResourcesService } from 'omniboxd/namespace-resources/namespace-resources.service';
 import { CheckNamespaceReadonly } from 'omniboxd/namespaces/decorators/check-storage-quota.decorator';
@@ -10,6 +10,21 @@ export class FileResourcesController {
   constructor(
     private readonly namespaceResourcesService: NamespaceResourcesService,
   ) {}
+
+  @Get(':fileId/receipt')
+  @Header('Cache-Control', 'no-store')
+  async getReceipt(
+    @UserId() userId: string,
+    @Param('namespaceId') namespaceId: string,
+    @Param('fileId') fileId: string,
+  ) {
+    const resourceId = await this.namespaceResourcesService.getFileReceipt(
+      userId,
+      namespaceId,
+      fileId,
+    );
+    return { resourceId };
+  }
 
   @Post()
   @CheckNamespaceReadonly()

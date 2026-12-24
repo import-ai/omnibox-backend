@@ -1,9 +1,14 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
+import { behaviorContext } from 'omniboxd/behavior/behavior-context';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
+import { File as ResourceFile } from 'omniboxd/files/entities/file.entity';
 import { FilesService } from 'omniboxd/files/files.service';
-import { CreateResourceDto } from 'omniboxd/namespace-resources/dto/create-resource.dto';
+import {
+  CreateResourceDto,
+  CreateResourceRequestDto,
+} from 'omniboxd/namespace-resources/dto/create-resource.dto';
 import { UpdateResourceDto } from 'omniboxd/namespace-resources/dto/update-resource.dto';
 import { ResourceSortPreferenceService } from 'omniboxd/namespace-resources/resource-sort-preference.service';
 import { Namespace } from 'omniboxd/namespaces/entities/namespace.entity';
@@ -277,6 +282,118 @@ export class NamespaceResourcesService {
       // resource through this batch endpoint must gate its actions too.
       readOnly: isReadOnlyResourceType(resource.resourceType),
     }));
+  }
+
+  /** Only the authenticated create endpoint opts into per-upload receipts. */
+  async createForUser(
+    userId: string,
+    namespaceId: string,
+    { createOnce, ...request }: CreateResourceRequestDto,
+  ): Promise<string> {
+    if (!createOnce) {
+      await this.namespacesQuotaService.assertWritable(namespaceId);
+      return (await this.create(userId, namespaceId, request)).id;
+    }
+
+    const fileId = request.file_id;
+    if (request.resourceType !== ResourceType.FILE || !fileId) {
+      throw new AppException(
+        this.i18n.t('resource.errors.invalidResourceType'),
+        'INVALID_RESOURCE_TYPE',
+        HttpStatus.UNPROCESSABLE_ENTITY,
+      );
+    }
+
+    return transaction(this.dataSource.manager, async (tx) => {
+      const existing = await this.getFileReceipt(
+        userId,
+        namespaceId,
+        fileId,
+        tx,
+      );
+      if (existing) return existing;
+
+      // Only a new write needs quota and permission on the original parent.
+      await this.namespacesQuotaService.assertWritable(namespaceId);
+      const resource = await this.create(
+        userId,
+        namespaceId,
+        request,
+        tx,
+        undefined,
+        true,
+      );
+      await tx.entityManager.update(
+        ResourceFile,
+        { id: fileId, namespaceId, userId },
+        { shareResourceId: resource.id },
+      );
+      return resource.id;
+    });
+  }
+
+  /** A null receipt is a snapshot, not proof that no write is in flight. */
+  async getFileReceipt(
+    userId: string,
+    namespaceId: string,
+    fileId: string,
+    tx?: Transaction,
+  ): Promise<string | null> {
+    const manager = tx?.entityManager ?? this.dataSource.manager;
+    if (
+      !(await this.permissionsService.userInNamespace(
+        userId,
+        namespaceId,
+        manager,
+      ))
+    ) {
+      throw new AppException(
+        this.i18n.t('auth.errors.notAuthorized'),
+        'NOT_AUTHORIZED',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+    const file = await manager.findOne(ResourceFile, {
+      where: { id: fileId, namespaceId, userId },
+      select: { id: true, shareResourceId: true },
+      // POST serializes contenders on this upload. GET never blocks on a writer.
+      lock: tx ? { mode: 'pessimistic_write' } : undefined,
+    });
+    if (!file) {
+      throw new AppException(
+        this.i18n.t('resource.errors.fileNotFound'),
+        'FILE_NOT_FOUND',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    if (!file.shareResourceId) return null;
+
+    // A replay is not a new parse result, even if the original resource is gone.
+    const behavior = behaviorContext.getStore();
+    if (tx && behavior?.action_type === 'resource_add')
+      behavior.changed = false;
+    const existing = await manager.existsBy(Resource, {
+      namespaceId,
+      id: file.shareResourceId,
+    });
+    if (
+      !existing ||
+      !(await this.permissionsService.userHasPermission(
+        namespaceId,
+        file.shareResourceId,
+        userId,
+        ResourcePermission.CAN_VIEW,
+        undefined,
+        manager,
+      ))
+    ) {
+      throw new AppException(
+        this.i18n.t('resource.errors.resourceNotFound'),
+        'RESOURCE_NOT_FOUND',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    return file.shareResourceId;
   }
 
   /**

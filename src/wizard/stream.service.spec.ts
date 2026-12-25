@@ -20,6 +20,7 @@ import { IS_SAVE_PENDING, saveGateKey } from 'omniboxd/wizard/save-gate';
 import {
   collectPausedResumeBehaviors,
   StreamService,
+  wizardHistory,
 } from 'omniboxd/wizard/stream.service';
 import { getStreamKey } from 'omniboxd/wizard/stream-key';
 import { WizardController } from 'omniboxd/wizard/wizard.controller';
@@ -4637,51 +4638,67 @@ test('live BOS carries the same run identity used for persisted cancellation', a
 });
 
 describe('StreamService persisted error codes', () => {
-  it('persists the error code from an error chunk', async () => {
-    const service = createService({});
-    const deltaAttrs: Record<string, unknown>[] = [];
-    (service as any).messagesService = {
-      updateDelta: jest.fn().mockImplementation((_id, chunk) => {
-        deltaAttrs.push(chunk.attrs);
-        return { message: {} };
-      }),
-      update: jest.fn().mockResolvedValue(undefined),
-    };
-    const sent: string[] = [];
-    const handler = service.agentHandler(
-      'namespace-id',
-      'conversation-id',
-      '',
-      (data: string) => {
-        sent.push(data);
-        return Promise.resolve();
-      },
-      false,
-    );
+  const reviewCases = [
+    [
+      'content_review_rejected',
+      '本次请求未通过模型服务的安全审核，请修改相关内容后重试，或新建对话。',
+    ],
+    [
+      'content_filter_input',
+      '输入内容或对话上下文可能包含敏感信息，请调整后重试。',
+    ],
+    [
+      'content_filter_output',
+      'AI 生成的内容可能包含敏感信息，请重新生成或换个方式提问。',
+    ],
+    ['content_filter_unknown', '内容未通过审核，请调整后重试。'],
+  ];
+  it.each(reviewCases)(
+    'persists the error code from an error chunk (%s)',
+    async (code, message) => {
+      const service = createService({});
+      const deltaAttrs: Record<string, unknown>[] = [];
+      (service as any).messagesService = {
+        updateDelta: jest.fn().mockImplementation((_id, chunk) => {
+          deltaAttrs.push(chunk.attrs);
+          return { message: {} };
+        }),
+        update: jest.fn().mockResolvedValue(undefined),
+      };
+      const sent: string[] = [];
+      const handler = service.agentHandler(
+        'namespace-id',
+        'conversation-id',
+        '',
+        (data: string) => {
+          sent.push(data);
+          return Promise.resolve();
+        },
+        false,
+      );
 
-    await handler(
-      JSON.stringify({
+      await handler(
+        JSON.stringify({
+          response_type: 'error',
+          code,
+          message,
+        }),
+        { messageId: 'message-id' } as any,
+      );
+
+      expect(deltaAttrs).toEqual([
+        {
+          error_message: message,
+          error_code: code,
+        },
+      ]);
+      expect(JSON.parse(sent[0])).toMatchObject({
         response_type: 'error',
-        code: 'content_review_rejected',
-        message:
-          '本次请求未通过模型服务的安全审核，请修改相关内容后重试，或新建对话。',
-      }),
-      { messageId: 'message-id' } as any,
-    );
-
-    expect(deltaAttrs).toEqual([
-      {
-        error_message:
-          '本次请求未通过模型服务的安全审核，请修改相关内容后重试，或新建对话。',
-        error_code: 'content_review_rejected',
-      },
-    ]);
-    expect(JSON.parse(sent[0])).toMatchObject({
-      response_type: 'error',
-      id: 'message-id',
-      code: 'content_review_rejected',
-    });
-  });
+        id: 'message-id',
+        code,
+      });
+    },
+  );
 
   it('persists only the message when the error chunk has no code', async () => {
     const service = createService({});
@@ -4736,28 +4753,29 @@ describe('StreamService persisted error codes', () => {
       };
     }
 
-    it('replays the persisted error code', async () => {
-      const service = replayableService();
-      const target = session();
+    it.each(reviewCases)(
+      'replays the persisted error code (%s)',
+      async (code, message) => {
+        const service = replayableService();
+        const target = session();
 
-      await (service as any).sendSavedMessage(
-        target,
-        failedMessage({
-          error_message:
-            '本次请求未通过模型服务的安全审核，请修改相关内容后重试，或新建对话。',
-          error_code: 'content_review_rejected',
-        }),
-        false,
-      );
+        await (service as any).sendSavedMessage(
+          target,
+          failedMessage({
+            error_message: message,
+            error_code: code,
+          }),
+          false,
+        );
 
-      expect(JSON.parse(target.events[target.events.length - 1])).toEqual({
-        response_type: 'error',
-        id: 'message-id',
-        code: 'content_review_rejected',
-        message:
-          '本次请求未通过模型服务的安全审核，请修改相关内容后重试，或新建对话。',
-      });
-    });
+        expect(JSON.parse(target.events[target.events.length - 1])).toEqual({
+          response_type: 'error',
+          id: 'message-id',
+          code,
+          message,
+        });
+      },
+    );
 
     it('replays a legacy row that only has an error message', async () => {
       const service = replayableService();
@@ -7902,6 +7920,31 @@ describe('save preemption stop helper', () => {
     );
   });
 
+  it('joins duplicate stops until the original write completes', async () => {
+    const service = createService({});
+    const session = sessionFor(key);
+    const persist = jest
+      .spyOn(service as any, 'persistSessionStop')
+      .mockResolvedValue({ id: 'anchor' });
+    const first = (service as any).stopSession(session);
+    const second = (service as any).stopSession(session);
+    expect(second).toBe(first);
+    await expect(second).resolves.toEqual({ id: 'anchor' });
+    expect(persist).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not acknowledge an unconfirmed stop or abort a pending query insert', async () => {
+    const service = createService({});
+    const session = { ...sessionFor(key), handlerContext: {} };
+    jest.spyOn(service as any, 'waitForAdmission').mockResolvedValue(undefined);
+    const stop = jest.spyOn(service as any, 'stopSession');
+    await expect(
+      (service as any).stopSessionAfterAdmission(session),
+    ).rejects.toThrow('Stop pending query admission');
+    expect(session).toMatchObject({ stopRequested: true });
+    expect(stop).not.toHaveBeenCalled();
+  });
+
   it('waits for admission on a control-channel stop', async () => {
     const service = createService({});
     const session = {
@@ -8105,5 +8148,50 @@ describe('StreamService approval state', () => {
       'unknown',
     );
     expect(hasChildren).not.toHaveBeenCalled();
+  });
+});
+
+describe('stopped turn history', () => {
+  it('retains the first question without sending a fake answer or mutating the branch', () => {
+    const rows = [
+      {
+        id: 'u1',
+        message: { role: 'user', content: '1+1?' },
+        attrs: { user_context: { lang: 'en' } },
+      },
+      {
+        id: 'a1',
+        parentId: 'u1',
+        message: { role: 'assistant', content: '' },
+        status: 'stopped',
+        attrs: { stopped_before_output: true },
+      },
+      { id: 'u2', parentId: 'a1', message: { role: 'user', content: '2+2?' } },
+      {
+        id: 'a2',
+        parentId: 'u2',
+        message: { role: 'assistant', content: '4' },
+      },
+      {
+        id: 'u3',
+        parentId: 'a2',
+        message: { role: 'user', content: 'What about the first question?' },
+      },
+    ];
+    const history = wizardHistory(rows as never);
+    expect(history.map((m) => m.message.content)).toEqual([
+      '1+1?',
+      '2+2?',
+      '4',
+      'What about the first question?',
+    ]);
+    expect(history[0].attrs?.user_context).toEqual({
+      lang: 'en',
+      history_only: true,
+      turn_status: 'cancelled_before_output',
+    });
+    expect(rows[0].attrs?.user_context).toEqual({ lang: 'en' });
+    rows[1].message.content = 'partial';
+    expect(wizardHistory(rows as never)).toHaveLength(5);
   });
 });

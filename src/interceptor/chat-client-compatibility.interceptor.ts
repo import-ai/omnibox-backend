@@ -9,10 +9,23 @@ import { I18nService } from 'nestjs-i18n';
 import { supportsClientFeature } from 'omniboxd/utils/client-features';
 import { map } from 'rxjs/operators';
 
-/** Adapt response copies only: storage, model context and replay buffers retain images. */
-export function withoutConversationImages(
+function legacyFilterCode(code: unknown) {
+  switch (code) {
+    case 'content_filter_input':
+    case 'content_filter_unknown':
+      return 'content_review_rejected';
+    case 'content_filter_output':
+      return 'output_content_review_rejected';
+    default:
+      return undefined;
+  }
+}
+
+/** Adapt only the outgoing copy, never shared replay buffers or stored messages. */
+export function adaptChatResponse(
   payload: any,
-  placeholder: string,
+  placeholder: string | undefined,
+  legacyFilters = false,
 ): any {
   if (!payload || typeof payload !== 'object') return payload;
 
@@ -24,7 +37,7 @@ export function withoutConversationImages(
     } catch {
       return payload;
     }
-    const compatible = withoutConversationImages(event, placeholder);
+    const compatible = adaptChatResponse(event, placeholder, legacyFilters);
     return compatible === event
       ? payload
       : { ...payload, data: JSON.stringify(compatible) };
@@ -35,11 +48,24 @@ export function withoutConversationImages(
       mapping: Object.fromEntries(
         Object.entries(payload.mapping).map(([id, message]) => [
           id,
-          withoutConversationImages(message, placeholder),
+          adaptChatResponse(message, placeholder, legacyFilters),
         ]),
       ),
     };
   }
+  if (legacyFilters) {
+    const code =
+      payload.response_type === 'error' && legacyFilterCode(payload.code);
+    if (code) return { ...payload, code };
+    const errorCode = legacyFilterCode(payload.attrs?.error_code);
+    if (errorCode) {
+      payload = {
+        ...payload,
+        attrs: { ...payload.attrs, error_code: errorCode },
+      };
+    }
+  }
+  if (placeholder === undefined) return payload;
   const parts = payload.attrs?.composer?.display_parts;
   if (!Array.isArray(parts) || !parts.some((part) => part?.type === 'image'))
     return payload;
@@ -70,16 +96,20 @@ export class ChatClientCompatibilityInterceptor implements NestInterceptor {
     const response = http.getResponse<Response>();
     // Nest commits SSE headers before subscribing; those streams are already no-cache.
     if (!response.headersSent) {
-      response.vary('X-Client-Platform, X-Client-Version');
+      response.vary('X-Client-Platform, X-Client-Version, X-Chat-Filter-Codes');
     }
-    if (supportsClientFeature(request.headers, 'conversationImages')) {
-      return next.handle();
-    }
-    const placeholder = this.i18n.t('conversation.imageUpgradeRequired');
+    const legacyFilters = request.headers['x-chat-filter-codes'] !== '1';
+    const images = supportsClientFeature(request.headers, 'conversationImages');
+    if (images && !legacyFilters) return next.handle();
+    const placeholder = images
+      ? undefined
+      : this.i18n.t('conversation.imageUpgradeRequired');
     return next
       .handle()
       .pipe(
-        map((response) => withoutConversationImages(response, placeholder)),
+        map((payload) =>
+          adaptChatResponse(payload, placeholder, legacyFilters),
+        ),
       );
   }
 }

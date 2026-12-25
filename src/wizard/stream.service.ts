@@ -149,6 +149,42 @@ function isAgentPreflight(error: unknown): error is Error {
   return error instanceof Error && agentPreflightErrors.has(error);
 }
 
+// A stopped-before-output assistant is a branch anchor, not an answer.
+// Keep the original user input as history with an explicit cancellation
+// boundary in Wizard's existing user_context, without mutating stored rows.
+export function wizardHistory(messages: Message[]): Message[] {
+  const history: Message[] = [];
+  for (const row of messages) {
+    const prior = history.at(-1);
+    if (
+      row.attrs?.stopped_before_output &&
+      row.status === MessageStatus.STOPPED &&
+      row.message.role === OpenAIMessageRole.ASSISTANT &&
+      !row.message.content &&
+      !row.message.reasoning_content &&
+      !row.message.tool_calls?.length &&
+      !row.attrs.tool_call?.interrupts?.length &&
+      prior?.message.role === OpenAIMessageRole.USER &&
+      prior.id === row.parentId
+    ) {
+      history[history.length - 1] = {
+        ...prior,
+        attrs: {
+          ...prior.attrs,
+          user_context: {
+            ...prior.attrs?.user_context,
+            turn_status: 'cancelled_before_output',
+            history_only: true,
+          },
+        },
+      };
+    } else {
+      history.push(row);
+    }
+  }
+  return history;
+}
+
 /**
  * Actions of interrupted runs that a decision turn resumes. The interrupted
  * run's last row was finalized as `paused`, so its behavior id only appears
@@ -244,6 +280,8 @@ interface HandlerContext {
 }
 
 interface StreamSession {
+  stopRequested?: boolean;
+  stopping?: Promise<Message | null>;
   key: string;
   namespaceId: string;
   conversationId: string;
@@ -2694,8 +2732,15 @@ export class StreamService implements OnModuleDestroy {
         mode,
         ...(resumeBehaviors.length ? { resumeBehaviors } : {}),
       };
+      if (
+        session.stopRequested ||
+        (await this.isSessionCanceled(session.key))
+      ) {
+        await this.stopSession(session);
+        return;
+      }
       wizardRequest.query_persisted = true;
-      wizardRequest.messages = messages.map((message) => {
+      wizardRequest.messages = wizardHistory(messages).map((message) => {
         if (
           message.message.role !== OpenAIMessageRole.USER ||
           message.attrs?.tool_call?.decisions?.length ||
@@ -3179,11 +3224,24 @@ export class StreamService implements OnModuleDestroy {
   private async stopSessionAfterAdmission(
     session: StreamSession,
   ): Promise<Message | null> {
+    session.stopRequested = true;
     await this.waitForAdmission(session, STOP_ADMISSION_WAIT_MS);
+    if (!session.handlerContext.queryId && !session.finished) {
+      throw new ConflictException('Stop pending query admission');
+    }
     return this.stopSession(session);
   }
 
-  private async stopSession(session: StreamSession): Promise<Message | null> {
+  private stopSession(session: StreamSession): Promise<Message | null> {
+    // The control channel, admission and the HTTP caller can all observe
+    // Stop concurrently. Acknowledge only after the same transaction settles.
+    session.stopping ??= this.persistSessionStop(session);
+    return session.stopping;
+  }
+
+  private async persistSessionStop(
+    session: StreamSession,
+  ): Promise<Message | null> {
     if (session.finished || session.handlerContext.stopped) return null;
     // The run's final answer already closed (eos processed, no row open, no
     // steer pending); only done/completeSession remain. Stamping the run
@@ -3875,6 +3933,16 @@ export class StreamService implements OnModuleDestroy {
       (await this.savePendingFor(redis, namespaceId, conversationId, userId))
     )
       return;
+    // Leave the next question in the durable queue until the cancelled
+    // stream has released the conversation. Never steer into a dying run.
+    if (
+      this.streamSessions.get(scope)?.stopRequested ||
+      this.streamSessions.get(scope)?.handlerContext.stopped ||
+      (redis &&
+        (await redis.exists(this.streamActiveKey(scope))) &&
+        (await redis.exists(this.streamCancelKey(scope))))
+    )
+      return;
     const target =
       body.expected_run_id ??
       (await redis?.get('wizard:steer-active:' + scope));
@@ -4133,13 +4201,22 @@ export class StreamService implements OnModuleDestroy {
     await this.markSessionCanceled(key);
     const session = this.streamSessions.get(key);
     if (session) {
-      await this.stopSession(session);
+      await this.stopSessionAfterAdmission(session);
       return;
     }
     await this.messagesService.stopRunning(namespaceId, conversationId, userId);
     const client = await this.getRedisClient();
     if (client) {
       await client.publish(this.streamControlChannel(key), 'cancel');
+      // The owner may be persisting the first query on another replica.
+      // Do not report success while that run can still accept a follow-up.
+      const deadline = Date.now() + STOP_ADMISSION_WAIT_MS;
+      while (await client.exists(this.streamActiveKey(key))) {
+        if (!(await client.exists(this.streamCancelKey(key)))) break;
+        if (Date.now() >= deadline)
+          throw new ConflictException('Stop pending confirmation');
+        await this.sleep(50);
+      }
     }
   }
 

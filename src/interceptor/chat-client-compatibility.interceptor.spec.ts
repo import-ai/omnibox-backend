@@ -12,8 +12,8 @@ import { of } from 'rxjs';
 import * as request from 'supertest';
 
 import {
+  adaptChatResponse,
   ChatClientCompatibilityInterceptor,
-  withoutConversationImages,
 } from './chat-client-compatibility.interceptor';
 
 const image = {
@@ -49,6 +49,23 @@ const placeholder = '[Upgrade the app to view this image]';
 @Controller()
 @UseInterceptors(ChatClientCompatibilityInterceptor)
 class FixtureController {
+  @Get('failed')
+  failed() {
+    return {
+      mapping: { a: { attrs: { error_code: 'content_filter_input' } } },
+    };
+  }
+
+  @Sse('failure')
+  failure() {
+    return of({
+      data: JSON.stringify({
+        response_type: 'error',
+        code: 'content_filter_output',
+      }),
+    });
+  }
+
   @Get('history')
   history() {
     return conversation;
@@ -75,6 +92,55 @@ describe('chat client compatibility', () => {
   });
   afterAll(async () => {
     await app.close();
+  });
+
+  it.each([
+    ['0', 'content_review_rejected', 'output_content_review_rejected'],
+    ['1', 'content_filter_input', 'content_filter_output'],
+  ])(
+    'negotiates history and SSE per request for capability %s',
+    async (capability, input, output) => {
+      const headers = {
+        'X-Client-Platform': 'web',
+        'X-Chat-Filter-Codes': capability,
+      };
+      const history = await request(app.getHttpServer())
+        .get('/failed')
+        .set(headers)
+        .expect(200);
+      expect(history.headers.vary).toContain('X-Chat-Filter-Codes');
+      expect(history.body.mapping.a.attrs.error_code).toBe(input);
+      const stream = await request(app.getHttpServer())
+        .get('/failure')
+        .set(headers)
+        .expect(200);
+      expect(stream.text).toContain(output);
+    },
+  );
+
+  it.each([
+    ['content_filter_input', 'content_review_rejected'],
+    ['content_filter_output', 'output_content_review_rejected'],
+    ['content_filter_unknown', 'content_review_rejected'],
+    ['upstream_timeout', 'upstream_timeout'],
+  ])('preserves canonical %s across legacy replay', (code, legacy) => {
+    const frame = {
+      data: JSON.stringify({ response_type: 'error', code, message: 'safe' }),
+    };
+    const old = adaptChatResponse(frame, undefined, true);
+    expect(JSON.parse(old.data)).toEqual({
+      response_type: 'error',
+      code: legacy,
+      message: 'safe',
+    });
+    expect(
+      JSON.parse(adaptChatResponse(frame, undefined, false).data).code,
+    ).toBe(code);
+    const row = { attrs: { ...message.attrs, error_code: code } };
+    const result = adaptChatResponse(row, placeholder, true);
+    expect(result.attrs.error_code).toBe(legacy);
+    expect(result.attrs.composer.display_parts).not.toContain(image);
+    expect(row.attrs.error_code).toBe(code);
   });
 
   it.each(['android', 'ios'])(
@@ -185,17 +251,17 @@ describe('chat client compatibility', () => {
       message: { role: 'user', content: '' },
       attrs: { composer: { display_parts: [image] } },
     };
-    expect(
-      withoutConversationImages(imageOnly, placeholder).message.content,
-    ).toBe(placeholder);
+    expect(adaptChatResponse(imageOnly, placeholder).message.content).toBe(
+      placeholder,
+    );
     expect(imageOnly.message.content).toBe('');
     const heartbeat = { data: '[DONE]', id: 'last' };
-    expect(withoutConversationImages(heartbeat, placeholder)).toBe(heartbeat);
-    expect(
-      withoutConversationImages({ data: '{invalid' }, placeholder),
-    ).toEqual({ data: '{invalid' });
-    expect(
-      withoutConversationImages({ message: 'error' }, placeholder),
-    ).toEqual({ message: 'error' });
+    expect(adaptChatResponse(heartbeat, placeholder)).toBe(heartbeat);
+    expect(adaptChatResponse({ data: '{invalid' }, placeholder)).toEqual({
+      data: '{invalid',
+    });
+    expect(adaptChatResponse({ message: 'error' }, placeholder)).toEqual({
+      message: 'error',
+    });
   });
 });

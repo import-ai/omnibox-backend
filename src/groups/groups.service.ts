@@ -122,7 +122,10 @@ export class GroupsService {
     });
   }
 
-  async listGroupUsers(namespaceId: string, groupId: string): Promise<User[]> {
+  async listGroupUsers(
+    namespaceId: string,
+    groupId: string,
+  ): Promise<Array<User & { joinedAt: Date; role: string }>> {
     const groupUsers = await this.groupUserRepository.find({
       where: {
         namespaceId,
@@ -138,6 +141,7 @@ export class GroupsService {
               return Promise.resolve({
                 role: member ? member.role : 'member',
                 ...user,
+                joinedAt: groupUser.createdAt,
               });
             }),
           ),

@@ -9,7 +9,6 @@ import { Task } from 'omniboxd/tasks/tasks.entity';
 import { isEmpty } from 'omniboxd/utils/is-empty';
 import { Transaction } from 'omniboxd/utils/transaction-utils';
 import { hasDeliverableContent } from 'omniboxd/wizard/processors/deliverable-content';
-import { prefixFailedResourceName } from 'omniboxd/wizard/processors/failed-resource-name';
 import { Processor } from 'omniboxd/wizard/processors/processor.abstract';
 import { buildTaskErrorContent } from 'omniboxd/wizard/processors/task-error-content';
 import { ProcessedImage } from 'omniboxd/wizard/types/wizard.types';
@@ -36,22 +35,15 @@ export class CollectProcessor extends Processor {
     }
     if (task.exception && !isEmpty(task.exception)) {
       const content = buildTaskErrorContent(task, this.i18n);
-      const resource = await this.resourcesService.getResourceOrFail(
-        task.namespaceId,
-        resourceId,
-      );
       await this.namespaceResourcesService.update(
         task.namespaceId,
         task.userId,
         resourceId,
         Object.assign(new UpdateResourceDto(), {
           namespaceId: task.namespaceId,
-          name: prefixFailedResourceName(resource.name),
           content,
         }),
         {
-          // The error content renames the resource and may collide.
-          autoRenameOnConflict: true,
           skipAttribution: true,
           tx,
         },

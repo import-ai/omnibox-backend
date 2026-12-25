@@ -6,7 +6,6 @@ import { NamespaceResourcesService } from 'omniboxd/namespace-resources/namespac
 import { ResourcesService } from 'omniboxd/resources/resources.service';
 import { Task } from 'omniboxd/tasks/tasks.entity';
 import { isEmpty } from 'omniboxd/utils/is-empty';
-import { prefixFailedResourceName } from 'omniboxd/wizard/processors/failed-resource-name';
 import { Processor } from 'omniboxd/wizard/processors/processor.abstract';
 
 export class CollectUrlProcessor extends Processor {
@@ -30,24 +29,6 @@ export class CollectUrlProcessor extends Processor {
     }
 
     if (task.exception && !isEmpty(task.exception)) {
-      const resource = await this.resourcesService.getResourceOrFail(
-        task.namespaceId,
-        resourceId,
-      );
-      await this.namespaceResourcesService.update(
-        task.namespaceId,
-        task.userId,
-        resourceId,
-        Object.assign(new UpdateResourceDto(), {
-          namespaceId: task.namespaceId,
-          name: prefixFailedResourceName(resource.name),
-        }),
-        {
-          // The error content renames the resource and may collide.
-          autoRenameOnConflict: true,
-          skipAttribution: true,
-        },
-      );
       return {};
     } else if (task.output && task.output.title) {
       // Process title from the scraped URL output

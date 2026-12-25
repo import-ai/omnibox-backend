@@ -355,13 +355,11 @@ describe('ReaderProcessor', () => {
           'test-resource-id',
           {
             namespaceId: 'test-namespace',
-            name: '❌ Test Resource',
             content: 'error',
             attrs: undefined,
             tag_ids: undefined,
           },
           expect.objectContaining({
-            autoRenameOnConflict: true,
             skipAttribution: true,
           }),
         );
@@ -393,11 +391,9 @@ describe('ReaderProcessor', () => {
           'test-resource-id',
           expect.objectContaining({
             namespaceId: 'test-namespace',
-            name: '❌ Test Resource',
             content: message,
           }),
           expect.objectContaining({
-            autoRenameOnConflict: true,
             skipAttribution: true,
           }),
         );

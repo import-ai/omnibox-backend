@@ -8,6 +8,11 @@ import {
 
 export class ResourceSummaryDto {
   @Expose()
+  parse_status: import('omniboxd/tasks/parse-status').ResourceParseStatus['parse_status'] =
+    null;
+  @Expose() parse_failure_code: string | null = null;
+
+  @Expose()
   id: string;
 
   @Expose({ name: 'parent_id' })
@@ -48,8 +53,9 @@ export class ResourceSummaryDto {
     resource: Resource,
     hasChildren: boolean,
     firstAttachment?: string,
+    state?: import('omniboxd/tasks/parse-status').ResourceParseStatus,
   ): ResourceSummaryDto {
-    const dto = new ResourceSummaryDto();
+    const dto = Object.assign(new ResourceSummaryDto(), state);
     dto.id = resource.id;
     dto.parentId = resource.parentId;
     dto.name = resource.name;

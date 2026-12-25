@@ -56,6 +56,10 @@ describe('ResourceRetryService batch preparation', () => {
       ...overrides,
     }) as Task;
 
+  const preCheckUsage = jest.fn();
+  const getFile = jest
+    .fn()
+    .mockResolvedValue({ name: 'scan.pdf', size: '1024' });
   beforeEach(() => {
     events = [];
     permissionsService = {
@@ -93,9 +97,57 @@ describe('ResourceRetryService batch preparation', () => {
       taskRetryService as unknown as TaskRetryService,
       wizardTaskService as unknown as WizardTaskService,
       { t: (key: string) => key } as unknown as I18nService,
+      { preCheckUsage } as never,
+      { getFile } as never,
     );
   });
 
+  it('returns a denied check without clearing content or emitting work', async () => {
+    const denied = { allowed: false, code: 'DOC_PARSE_LIMIT_EXCEEDED' };
+    preCheckUsage.mockResolvedValue(denied);
+    tasksService.getTaskEntitiesByResourceId.mockResolvedValue([
+      task({
+        function: 'file_reader_pdf',
+        status: TaskStatus.ERROR,
+        exception: { details: { code: denied.code, requested_amount: 51 } },
+      }),
+    ]);
+    await expect(
+      service.retry('ns-1', 'user-1', 'resource-1', true),
+    ).resolves.toEqual({ tasks: [], pre_check: denied });
+    expect(preCheckUsage).toHaveBeenCalledWith(
+      'ns-1',
+      expect.objectContaining({
+        kind: 'pdf',
+        pages: 51,
+        file_size: 1024,
+        user_id: 'user-1',
+      }),
+    );
+    expect(events).toEqual([]);
+  });
+  it('checks the historical credit cost and returns newly submitted tasks', async () => {
+    preCheckUsage.mockResolvedValue({ allowed: true, code: null });
+    tasksService.getTaskEntitiesByResourceId.mockResolvedValue([
+      task({
+        function: 'file_reader_pdf',
+        status: TaskStatus.INSUFFICIENT_QUOTA,
+        exception: {
+          details: { code: 'INSUFFICIENT_CREDITS', requested_amount: 1234 },
+        },
+      }),
+    ]);
+    await expect(
+      service.retry('ns-1', 'user-1', 'resource-1', true),
+    ).resolves.toMatchObject({
+      tasks: [{ id: 'new-task-1' }],
+      pre_check: { allowed: true },
+    });
+    expect(preCheckUsage).toHaveBeenCalledWith(
+      'ns-1',
+      expect.objectContaining({ required_credits: 1234 }),
+    );
+  });
   it('prepares the whole batch before clearing or emitting anything', async () => {
     const first = task({
       id: 'task-1',

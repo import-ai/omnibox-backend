@@ -1,6 +1,8 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { I18nService } from 'nestjs-i18n';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
+import { FilesService } from 'omniboxd/files/files.service';
+import { NamespacesQuotaService } from 'omniboxd/namespaces/namespaces-quota.service';
 import { PermissionsService } from 'omniboxd/permissions/permissions.service';
 import { ResourcePermission } from 'omniboxd/permissions/resource-permission.enum';
 import {
@@ -20,6 +22,11 @@ import {
 import { WizardTaskService } from 'omniboxd/tasks/wizard-task.service';
 import { isTaskErrorContent } from 'omniboxd/wizard/processors/task-error-content';
 
+import type {
+  PreCheckResult,
+  RetryResourceResDto,
+} from './dto/retry-resource.dto';
+
 @Injectable()
 export class ResourceRetryService {
   constructor(
@@ -29,6 +36,8 @@ export class ResourceRetryService {
     private readonly taskRetryService: TaskRetryService,
     private readonly wizardTaskService: WizardTaskService,
     private readonly i18n: I18nService,
+    private readonly quota?: NamespacesQuotaService,
+    private readonly files?: FilesService,
   ) {}
 
   /**
@@ -46,7 +55,19 @@ export class ResourceRetryService {
     namespaceId: string,
     userId: string,
     resourceId: string,
-  ): Promise<TaskDto[]> {
+  ): Promise<TaskDto[]>;
+  async retry(
+    namespaceId: string,
+    userId: string,
+    resourceId: string,
+    preCheck: boolean,
+  ): Promise<RetryResourceResDto | TaskDto[]>;
+  async retry(
+    namespaceId: string,
+    userId: string,
+    resourceId: string,
+    preCheck = false,
+  ): Promise<TaskDto[] | RetryResourceResDto> {
     await this.permissionsService.userHasPermissionOrFail(
       namespaceId,
       resourceId,
@@ -85,6 +106,18 @@ export class ResourceRetryService {
       this.i18n,
     );
 
+    let result: PreCheckResult = { allowed: true, code: null };
+    const response = (tasks: TaskDto[]) =>
+      preCheck ? { tasks, pre_check: result } : tasks;
+    const parsers = retryable.filter((t) => PARSE_FUNCTIONS.has(t.function));
+    const blank = !retryable.length && (!resource.content || staleError);
+    if (preCheck && (parsers.length || blank)) {
+      result = await this.quota!.preCheckUsage(namespaceId, {
+        user_id: userId,
+        ...(await this.buildRetryPreCheckInput(resource, parsers)),
+      });
+      if (!result.allowed) return response([]);
+    }
     if (retryable.length > 0) {
       // Prepare the whole batch before writing anything: a single task that
       // cannot be prepared rejects the retry with the placeholder, S3 and the
@@ -107,12 +140,13 @@ export class ResourceRetryService {
         resource,
         userId,
         staleError && reparsing,
+        reparsing,
       );
       const rerun: TaskDto[] = [];
       for (const plan of plans) {
         rerun.push(await this.tasksService.applyRerun(plan));
       }
-      return rerun;
+      return response(rerun);
     }
 
     if (resource.content && !staleError) {
@@ -125,9 +159,9 @@ export class ResourceRetryService {
     }
 
     await this.clearStaleErrorContent(resource, userId, staleError);
-    return [
+    return response([
       TaskDto.fromEntity(await this.emitBlankResourceTask(resource, userId)),
-    ];
+    ]);
   }
 
   /**
@@ -168,19 +202,70 @@ export class ResourceRetryService {
     throw new AppException(message, 'RETRY_NOT_ELIGIBLE', HttpStatus.CONFLICT);
   }
 
+  private async buildRetryPreCheckInput(resource: Resource, parsers: Task[]) {
+    const file = resource.fileId
+      ? await this.files!.getFile(resource.namespaceId, resource.fileId)
+      : null;
+    const filename = file?.name ?? resource.name ?? '';
+    const fn = parsers.map((t) => t.function).join(' ');
+    const kind =
+      resource.resourceType === ResourceType.LINK
+        ? 'web'
+        : /reader_pdf/.test(fn) || /\.pdf$/i.test(filename)
+          ? 'pdf'
+          : /reader_image/.test(fn) ||
+              /\.(png|jpe?g|gif|webp|heic|bmp)$/i.test(filename)
+            ? 'image'
+            : /audio/.test(fn) ||
+                /\.(mp3|m4a|aac|wav|flac|ogg)$/i.test(filename)
+              ? 'audio'
+              : /video/.test(fn) ||
+                  /\.(mp4|mkv|mov|avi|webm|flv)$/i.test(filename)
+                ? 'video'
+                : 'file';
+    const input: Record<string, unknown> = { kind, filename };
+    if (Number(file?.size) > 0) input.file_size = Number(file?.size);
+    if (kind === 'image') input.pages = 1;
+    for (const task of parsers) {
+      const details = task.exception?.details;
+      const n = Number(details?.requested_amount);
+      if (!Number.isSafeInteger(n) || n <= 0) continue;
+      switch (details?.code ?? task.exception?.code) {
+        case 'FILE_SIZE_LIMIT_EXCEEDED':
+          input.file_size ??= n;
+          break;
+        case 'DOC_PARSE_LIMIT_EXCEEDED':
+          input.pages = n;
+          input.kind = 'pdf';
+          break;
+        case 'VIDEO_AUDIO_PARSE_LIMIT_EXCEEDED':
+          input.duration = n;
+          input.kind = task.function.includes('audio') ? 'audio' : 'video';
+          break;
+        case 'INSUFFICIENT_CREDITS':
+          input.required_credits = n;
+          break;
+      }
+    }
+    return input;
+  }
+
   private async clearStaleErrorContent(
     resource: Resource,
     userId: string,
     staleError: boolean,
+    reparsing = true,
   ): Promise<void> {
-    if (!staleError) {
+    const name = reparsing ? resource.name?.replace(/^❌\s*/, '') : undefined;
+    const rename = !!name && name !== resource.name;
+    if (!staleError && !rename) {
       return;
     }
     await this.resourcesService.updateResource(
       resource.namespaceId,
       resource.id,
       userId,
-      { content: '' },
+      { ...(staleError ? { content: '' } : {}), ...(rename ? { name } : {}) },
       undefined,
       false,
       { skipAttribution: true },

@@ -196,17 +196,13 @@ describe('CollectProcessor', () => {
 
         const result = await processor.process(task);
 
-        expect(resourcesService.getResourceOrFail).toHaveBeenCalledWith(
-          'test-namespace',
-          'test-resource-id',
-        );
+        expect(resourcesService.getResourceOrFail).not.toHaveBeenCalled();
         expect(namespaceResourcesService.update).toHaveBeenCalledWith(
           'test-namespace',
           'test-user',
           'test-resource-id',
           {
             namespaceId: 'test-namespace',
-            name: '❌ Test Resource',
             content: 'error',
             attrs: undefined,
             tag_ids: undefined,
@@ -214,7 +210,6 @@ describe('CollectProcessor', () => {
             resourceType: undefined,
           },
           expect.objectContaining({
-            autoRenameOnConflict: true,
             skipAttribution: true,
           }),
         );
@@ -246,19 +241,14 @@ describe('CollectProcessor', () => {
           'test-resource-id',
           expect.objectContaining({
             namespaceId: 'test-namespace',
-            name: '❌ Test Resource',
             content: message,
           }),
           expect.objectContaining({
-            autoRenameOnConflict: true,
             skipAttribution: true,
           }),
         );
         expect(result).toEqual({});
-        expect(resourcesService.getResourceOrFail).toHaveBeenCalledWith(
-          'test-namespace',
-          'test-resource-id',
-        );
+        expect(resourcesService.getResourceOrFail).not.toHaveBeenCalled();
       });
 
       it('should update resource with ASR no valid fragment message when audio has no speech', async () => {
@@ -286,19 +276,14 @@ describe('CollectProcessor', () => {
           'test-resource-id',
           expect.objectContaining({
             namespaceId: 'test-namespace',
-            name: '❌ Test Resource',
             content: message,
           }),
           expect.objectContaining({
-            autoRenameOnConflict: true,
             skipAttribution: true,
           }),
         );
         expect(result).toEqual({});
-        expect(resourcesService.getResourceOrFail).toHaveBeenCalledWith(
-          'test-namespace',
-          'test-resource-id',
-        );
+        expect(resourcesService.getResourceOrFail).not.toHaveBeenCalled();
       });
 
       it('should not double-prefix resource name when it already has a failed prefix', async () => {
@@ -319,11 +304,8 @@ describe('CollectProcessor', () => {
           'test-namespace',
           'test-user',
           'test-resource-id',
+          expect.not.objectContaining({ name: expect.any(String) }),
           expect.objectContaining({
-            name: '❌ Test Resource',
-          }),
-          expect.objectContaining({
-            autoRenameOnConflict: true,
             skipAttribution: true,
           }),
         );

@@ -54,6 +54,7 @@ import {
 } from 'omniboxd/smart-folders/smart-folder-entitlements.interface';
 import { TagDto } from 'omniboxd/tag/dto/tag.dto';
 import { TagService } from 'omniboxd/tag/tag.service';
+import { TasksService } from 'omniboxd/tasks/tasks.service';
 import duplicateName from 'omniboxd/utils/duplicate-name';
 import { getOriginalFileName } from 'omniboxd/utils/encode-filename';
 import { isOptional } from 'omniboxd/utils/is-empty';
@@ -125,6 +126,7 @@ export class NamespaceResourcesService {
     private readonly rssFoldersQuotaService: IRssFoldersQuotaService,
     private readonly resourceRevisionService: ResourceRevisionService,
     private readonly resourceContributorsService: ResourceContributorsService,
+    private readonly tasksService?: TasksService,
   ) {}
 
   private async getTagsByIds(
@@ -989,12 +991,17 @@ export class NamespaceResourcesService {
       await this.getRecentResources(namespaceId, userId, skip + take)
     ).slice(skip, skip + take);
 
-    if (summary && paged.length > 0) {
-      const ids = paged.map((r) => r.id);
-      const [contents, firstAttachments] = await Promise.all([
-        this.resourcesService.getContents(namespaceId, ids),
-        this.resourceAttachmentsService.getFirstAttachments(namespaceId, ids),
-      ]);
+    const ids = paged.map((r) => r.id);
+    const [states, contents, firstAttachments] = await Promise.all([
+      this.tasksService?.resourceParseStates(namespaceId, paged),
+      summary && ids.length
+        ? this.resourcesService.getContents(namespaceId, ids)
+        : undefined,
+      summary && ids.length
+        ? this.resourceAttachmentsService.getFirstAttachments(namespaceId, ids)
+        : undefined,
+    ]);
+    if (contents && firstAttachments) {
       return paged.map((r) => {
         const content = contents.get(r.id);
         if (content !== undefined) {
@@ -1004,11 +1011,14 @@ export class NamespaceResourcesService {
           r,
           false,
           firstAttachments.get(r.id),
+          states?.get(r.id),
         );
       });
     }
 
-    return paged.map((r) => ResourceSummaryDto.fromEntity(r, false));
+    return paged.map((r) =>
+      ResourceSummaryDto.fromEntity(r, false, undefined, states?.get(r.id)),
+    );
   }
 
   async getRecentResources(
@@ -1295,14 +1305,16 @@ export class NamespaceResourcesService {
             normalizedOffset + normalizedLimit,
           );
 
-    const hasChildrenMap = await this.permissionsService.batchGetHasChildren(
-      namespaceId,
-      userId,
-      pagedChildren.map((child) => ResourceMetaDto.fromEntity(child)),
-      parents,
-      entityManager,
-    );
-
+    const [hasChildrenMap, states] = await Promise.all([
+      this.permissionsService.batchGetHasChildren(
+        namespaceId,
+        userId,
+        pagedChildren.map((child) => ResourceMetaDto.fromEntity(child)),
+        parents,
+        entityManager,
+      ),
+      this.tasksService?.resourceParseStates(namespaceId, pagedChildren),
+    ]);
     if (summary) {
       const pagedIds = pagedChildren.map((r) => r.id);
       const [firstAttachments, contents] = await Promise.all([
@@ -1320,6 +1332,7 @@ export class NamespaceResourcesService {
             Object.assign(res, { content: contents.get(res.id) ?? '' }),
             !!hasChildrenMap.get(res.id),
             firstAttachments.get(res.id),
+            states?.get(res.id),
           ),
         ),
         total,
@@ -1327,7 +1340,12 @@ export class NamespaceResourcesService {
     }
     return {
       resources: pagedChildren.map((res) =>
-        ResourceSummaryDto.fromEntity(res, !!hasChildrenMap.get(res.id)),
+        ResourceSummaryDto.fromEntity(
+          res,
+          !!hasChildrenMap.get(res.id),
+          undefined,
+          states?.get(res.id),
+        ),
       ),
       total,
     };
@@ -1388,8 +1406,15 @@ export class NamespaceResourcesService {
       throw new AppException(message, 'NOT_AUTHORIZED', HttpStatus.FORBIDDEN);
     }
 
-    // Load tags of the resource
-    const tagsMap = await this.getTagsForResources(namespaceId, [resource]);
+    const [tagsMap, states, commentData] = await Promise.all([
+      this.getTagsForResources(namespaceId, [resource]),
+      this.tasksService?.resourceParseStates(namespaceId, [resource]),
+      this.resourceCommentQueriesService.getResourceCommentData(
+        namespaceId,
+        resourceId,
+        resource.content,
+      ),
+    ]);
     const path = [resourceMeta, ...parentResources]
       .reverse()
       .map((r) => ({ id: r.id, name: r.name }));
@@ -1400,12 +1425,7 @@ export class NamespaceResourcesService {
       spaceType,
       tagsMap.get(resource.id) || [],
     );
-    const commentData =
-      await this.resourceCommentQueriesService.getResourceCommentData(
-        namespaceId,
-        resourceId,
-        resource.content,
-      );
+    Object.assign(dto, states?.get(resource.id));
     dto.mention_display_names = commentData.mention_display_names;
     dto.content_hash = commentData.content_hash;
     dto.comment_threads = commentData.comment_threads;

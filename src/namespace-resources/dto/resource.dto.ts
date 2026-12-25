@@ -17,6 +17,11 @@ export enum SpaceType {
 }
 
 export class ResourceDto {
+  @Expose()
+  parse_status: import('omniboxd/tasks/parse-status').ResourceParseStatus['parse_status'] =
+    null;
+  @Expose() parse_failure_code: string | null = null;
+
   id: string;
   namespace_id: string;
   parent_id: string | null;

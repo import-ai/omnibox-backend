@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { trace } from '@opentelemetry/api';
 import { plainToInstance } from 'class-transformer';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
+import type { PreCheckResult } from 'omniboxd/namespace-resources/dto/retry-resource.dto';
 import { getActiveTraceHeaders } from 'omniboxd/tracing/trace-headers';
 
 import { NamespaceTier } from './dto/namespace-tier.enum';
@@ -22,6 +23,41 @@ export class NamespacesQuotaService {
     this.proUrl = this.configService.get<string>('OBB_PRO_URL');
   }
 
+  async preCheckUsage(
+    namespaceId: string,
+    body: Record<string, unknown>,
+  ): Promise<PreCheckResult> {
+    const fallback = { allowed: true, code: null };
+    if (!this.proUrl) return fallback;
+    try {
+      const response = await fetch(
+        this.proUrl +
+          '/internal/api/v1/namespaces/' +
+          encodeURIComponent(namespaceId) +
+          '/usages/pre-check',
+        {
+          method: 'POST',
+          headers: {
+            ...getActiveTraceHeaders(),
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(5000),
+        },
+      );
+      if (response.status === 403)
+        throw new AppException('Not authorized', 'NOT_AUTHORIZED', 403);
+      if (!response.ok) throw new Error('Pre-check unavailable');
+      const result = await response.json();
+      if (typeof result?.allowed !== 'boolean')
+        throw new Error('Invalid pre-check result');
+      return result;
+    } catch (err) {
+      if (err instanceof AppException) throw err;
+      trace.getActiveSpan()?.addEvent('retry.precheck_unavailable');
+      return fallback;
+    }
+  }
   async getNamespaceUsage(namespaceId: string): Promise<NamespaceUsageDto> {
     if (!this.proUrl) {
       return new NamespaceUsageDto();

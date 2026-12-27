@@ -62,7 +62,7 @@ import {
 import { Share, ShareType } from 'omniboxd/shares/entities/share.entity';
 import { ShareAccessTokenService } from 'omniboxd/shares/share-access-token.service';
 import { TraceService } from 'omniboxd/trace/trace.service';
-import { agentRequestTrace } from 'omniboxd/wizard/agent-request-trace';
+import { recordAgentRequest } from 'omniboxd/wizard/agent-request-trace';
 import {
   chatErrorCategory,
   chatErrorGroup,
@@ -484,10 +484,7 @@ export class StreamService implements OnModuleDestroy {
         throw markAgentPreflight(error);
       }
     }
-    const span = trace.getActiveSpan();
-    if (span?.isRecording()) {
-      span.setAttribute('agent_request', agentRequestTrace(body));
-    }
+    recordAgentRequest(trace.getActiveSpan(), body);
 
     const session =
       agentStream && this.streamSessions.get(agentStream.streamId);

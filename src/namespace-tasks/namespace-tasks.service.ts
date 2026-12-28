@@ -67,6 +67,7 @@ export class NamespaceTasksService {
         resourceIds,
       );
 
+    const resultTasks: TaskMetaDto[] = [];
     for (const task of tasks) {
       const hasLiveResource =
         !!task.resource_id && liveResourceIds.has(task.resource_id);
@@ -75,6 +76,10 @@ export class NamespaceTasksService {
           permissions.get(task.resource_id!) ?? ResourcePermission.NO_ACCESS;
         const canView =
           comparePermission(perm, ResourcePermission.CAN_VIEW) >= 0;
+        if (!canView) {
+          resultTasks.push(task.toRedacted());
+          continue;
+        }
         const canEdit =
           comparePermission(perm, ResourcePermission.CAN_EDIT) >= 0;
         task.canCancel =
@@ -84,17 +89,22 @@ export class NamespaceTasksService {
         task.canRerun =
           canEdit &&
           RETRYABLE_TASK_STATUSES.includes(task.status as TaskStatus);
-        task.canRedirect = canView;
+        task.canRedirect = true;
+        resultTasks.push(task);
       } else {
+        if (task.user_id !== currentUserId) {
+          resultTasks.push(task.toRedacted());
+          continue;
+        }
         task.canCancel = false;
         task.canRerun =
-          task.user_id === currentUserId &&
           task.function === 'update_memory' &&
           RETRYABLE_TASK_STATUSES.includes(task.status as TaskStatus);
         task.canRedirect = false;
+        resultTasks.push(task);
       }
     }
 
-    return { tasks, total };
+    return { tasks: resultTasks, total };
   }
 }

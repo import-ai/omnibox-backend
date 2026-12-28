@@ -76,6 +76,11 @@ export class InternalTaskDto extends TaskDtoBase {
   }
 }
 
+const EXCLUDED_TASK_ATTR_KEYS = new Set([
+  'trace_headers',
+  'delivery_next_tasks',
+]);
+
 export class TaskMetaDto extends TaskDtoBase {
   attrs: Record<string, any> | null;
   canCancel?: boolean;
@@ -88,7 +93,7 @@ export class TaskMetaDto extends TaskDtoBase {
     if (task.payload) {
       obj.attrs = {};
       for (const [key, value] of Object.entries(task.payload)) {
-        if (key !== 'trace_headers') {
+        if (!EXCLUDED_TASK_ATTR_KEYS.has(key)) {
           obj.attrs[key] = value;
         }
       }
@@ -98,6 +103,33 @@ export class TaskMetaDto extends TaskDtoBase {
   static fromEntity(task: Task): TaskMetaDto {
     const dto = new TaskMetaDto();
     this.setValue(dto, task);
+    return dto;
+  }
+
+  toRedacted(): TaskMetaDto {
+    const dto = new TaskMetaDto();
+    dto.id = this.id;
+    dto.namespace_id = this.namespace_id;
+    dto.user_id = this.user_id;
+    dto.priority = this.priority;
+    dto.function = this.function;
+    dto.status = this.status;
+    dto.created_at = this.created_at;
+    dto.updated_at = this.updated_at;
+    dto.started_at = this.started_at;
+    dto.ended_at = this.ended_at;
+    dto.canceled_at = this.canceled_at;
+    dto.retried_from_task_id = this.retried_from_task_id;
+    if (this.failure_code !== undefined) {
+      dto.failure_code = this.failure_code;
+    } else {
+      delete dto.failure_code;
+    }
+    delete dto.resource_id;
+    dto.attrs = null;
+    dto.canCancel = false;
+    dto.canRerun = false;
+    dto.canRedirect = false;
     return dto;
   }
 }

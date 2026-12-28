@@ -226,7 +226,7 @@ describe('Tasks API authorization (e2e)', () => {
       expect(forbiddenRes.body.code).toBe('not_authorized');
     });
 
-    it('lets owner/admin list namespace tasks and computes can_cancel/can_rerun/can_redirect from resource permissions', async () => {
+    it('lets owner/admin list namespace tasks, redacts unauthorized entries, and strips delivery_next_tasks', async () => {
       const viewerPrivateRootId = (
         await viewerClient
           .get(`/api/v1/namespaces/${nsId()}/private`)
@@ -236,25 +236,64 @@ describe('Tasks API authorization (e2e)', () => {
         viewerClient,
         viewerPrivateRootId,
       );
+      const viewerDeletedDoc = await createDoc(
+        viewerClient,
+        viewerPrivateRootId,
+      );
       const teamDoc = await createDoc(ownerClient, teamRootId);
 
       const viewerPrivatePending = await addTask({
         userId: viewerClient.user.id,
         resourceId: viewerPrivateDoc,
-        payload: { resource_id: viewerPrivateDoc },
+        payload: {
+          resource_id: viewerPrivateDoc,
+          trace_headers: { traceparent: '00-hidden-trace' },
+          delivery_next_tasks: [
+            {
+              function: 'upsert_index',
+              input: { text: 'SECRET_PRIVATE_BODY' },
+            },
+          ],
+          conversation_id: 'secret-conv-private',
+          message_id: 'secret-msg-private',
+          user: { options: { secret_opt: 'SECRET_USER_OPTION' } },
+        },
         status: TaskStatus.PENDING,
       });
       const viewerPrivateFailed = await addTask({
         userId: viewerClient.user.id,
         resourceId: viewerPrivateDoc,
-        payload: { resource_id: viewerPrivateDoc },
+        payload: {
+          resource_id: viewerPrivateDoc,
+          delivery_next_tasks: [{ input: { text: 'SECRET_FAILED_BODY' } }],
+        },
         status: TaskStatus.ERROR,
         endedAt: new Date(),
       });
+      const viewerDeletedDocTask = await addTask({
+        userId: viewerClient.user.id,
+        resourceId: viewerDeletedDoc,
+        payload: {
+          resource_id: viewerDeletedDoc,
+          delivery_next_tasks: [{ input: { text: 'SECRET_DELETED_BODY' } }],
+          source: 'deleted-secret-source',
+        },
+        status: TaskStatus.ERROR,
+        endedAt: new Date(),
+      });
+      await viewerClient
+        .delete(`/api/v1/namespaces/${nsId()}/resources/${viewerDeletedDoc}`)
+        .expect(HttpStatus.OK);
+
       const teamPending = await addTask({
         userId: ownerClient.user.id,
         resourceId: teamDoc,
-        payload: { resource_id: teamDoc },
+        payload: {
+          resource_id: teamDoc,
+          trace_headers: { traceparent: '00-team-trace' },
+          delivery_next_tasks: [{ input: { text: 'INTERNAL_TEAM_NEXT_TASK' } }],
+          source: 'team-upload',
+        },
         status: TaskStatus.PENDING,
       });
       const teamFailed = await addTask({
@@ -268,7 +307,12 @@ describe('Tasks API authorization (e2e)', () => {
         userId: viewerClient.user.id,
         function: 'update_memory',
         resourceId: undefined,
-        payload: null,
+        payload: {
+          conversation_id: 'secret-conv-memory',
+          message_id: 'secret-msg-memory',
+          delivery_next_tasks: [{ input: { text: 'SECRET_MEMORY_BODY' } }],
+          user: { options: { secret: 'SECRET_MEMORY_OPT' } },
+        },
         status: TaskStatus.ERROR,
         endedAt: new Date(),
       });
@@ -276,12 +320,15 @@ describe('Tasks API authorization (e2e)', () => {
         userId: ownerClient.user.id,
         function: 'update_memory',
         resourceId: undefined,
-        payload: null,
+        payload: {
+          conversation_id: 'owner-conv-1',
+          delivery_next_tasks: [{ input: { text: 'OWNER_INTERNAL_NEXT' } }],
+        },
         status: TaskStatus.ERROR,
         endedAt: new Date(),
       });
 
-      // Owner sees all tasks, but has no permission on viewer's private doc or viewer's personal task
+      // Owner sees all tasks, but unauthorized tasks are strictly redacted
       const ownerList = await ownerClient
         .get(`/api/v1/namespaces/${nsId()}/tasks?limit=100`)
         .expect(HttpStatus.OK);
@@ -289,38 +336,70 @@ describe('Tasks API authorization (e2e)', () => {
         ownerList.body.tasks.map((t: any) => [t.id, t]),
       );
 
-      expect(ownerById.get(viewerPrivatePending.id)).toMatchObject({
-        can_redirect: false,
-        can_cancel: false,
-        can_rerun: false,
-      });
-      expect(ownerById.get(viewerPrivateFailed.id)).toMatchObject({
-        can_redirect: false,
-        can_cancel: false,
-        can_rerun: false,
-      });
-      expect(ownerById.get(teamPending.id)).toMatchObject({
+      for (const redactedId of [
+        viewerPrivatePending.id,
+        viewerPrivateFailed.id,
+        viewerDeletedDocTask.id,
+        viewerPersonalMemory.id,
+      ]) {
+        const entry = ownerById.get(redactedId);
+        expect(entry).toMatchObject({
+          id: redactedId,
+          attrs: null,
+          can_redirect: false,
+          can_cancel: false,
+          can_rerun: false,
+        });
+        expect(entry).not.toHaveProperty('resource_id');
+      }
+
+      const ownerSerialized = JSON.stringify(ownerList.body.tasks);
+      for (const secret of [
+        viewerPrivateDoc,
+        viewerDeletedDoc,
+        'SECRET_PRIVATE_BODY',
+        'SECRET_FAILED_BODY',
+        'SECRET_DELETED_BODY',
+        'SECRET_MEMORY_BODY',
+        'secret-conv-private',
+        'secret-msg-private',
+        'secret-conv-memory',
+        'secret-msg-memory',
+        'SECRET_USER_OPTION',
+        'SECRET_MEMORY_OPT',
+        'deleted-secret-source',
+        'INTERNAL_TEAM_NEXT_TASK',
+        'OWNER_INTERNAL_NEXT',
+      ]) {
+        expect(ownerSerialized).not.toContain(secret);
+      }
+
+      const ownerTeamPending = ownerById.get(teamPending.id);
+      expect(ownerTeamPending).toMatchObject({
+        resource_id: teamDoc,
+        attrs: { resource_id: teamDoc, source: 'team-upload' },
         can_redirect: true,
         can_cancel: true,
         can_rerun: false,
       });
+      expect(ownerTeamPending.attrs).not.toHaveProperty('delivery_next_tasks');
+      expect(ownerTeamPending.attrs).not.toHaveProperty('trace_headers');
+
       expect(ownerById.get(teamFailed.id)).toMatchObject({
+        resource_id: teamDoc,
         can_redirect: true,
         can_cancel: false,
         can_rerun: true,
       });
-      expect(ownerById.get(viewerPersonalMemory.id)).toMatchObject({
-        can_redirect: false,
-        can_cancel: false,
-        can_rerun: false,
-      });
       expect(ownerById.get(ownerPersonalMemory.id)).toMatchObject({
+        attrs: { conversation_id: 'owner-conv-1' },
         can_redirect: false,
         can_cancel: false,
         can_rerun: true,
       });
 
-      // Admin has CAN_VIEW on teamDoc -> can_redirect true, can_cancel/can_rerun false
+      // Admin has CAN_VIEW on teamDoc -> sees teamDoc metadata (without delivery_next_tasks),
+      // while unauthorized viewer tasks are redacted
       const adminList = await adminClient
         .get(`/api/v1/namespaces/${nsId()}/tasks?limit=100`)
         .expect(HttpStatus.OK);
@@ -328,15 +407,27 @@ describe('Tasks API authorization (e2e)', () => {
         adminList.body.tasks.map((t: any) => [t.id, t]),
       );
       expect(adminById.get(teamPending.id)).toMatchObject({
+        resource_id: teamDoc,
+        attrs: { resource_id: teamDoc, source: 'team-upload' },
         can_redirect: true,
         can_cancel: false,
         can_rerun: false,
       });
       expect(adminById.get(teamFailed.id)).toMatchObject({
+        resource_id: teamDoc,
         can_redirect: true,
         can_cancel: false,
         can_rerun: false,
       });
+      expect(adminById.get(viewerPrivatePending.id)).toMatchObject({
+        attrs: null,
+        can_redirect: false,
+        can_cancel: false,
+        can_rerun: false,
+      });
+      expect(adminById.get(viewerPrivatePending.id)).not.toHaveProperty(
+        'resource_id',
+      );
     });
   });
 

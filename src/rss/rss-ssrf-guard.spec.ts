@@ -3,8 +3,10 @@ import * as dns from 'node:dns/promises';
 import {
   assertSafeTargetUrl,
   createSafeLookup,
+  createSafeProxyDispatcher,
   isPublicIp,
   isSsrfBlockedError,
+  resolveSafeAddresses,
   SsrfBlockedError,
   validateStaticRssUrl,
 } from 'omniboxd/rss/rss-ssrf-guard';
@@ -236,6 +238,37 @@ describe('rss-ssrf-guard', () => {
         });
       });
       expect(err?.code).toBe('ENOTFOUND');
+    });
+  });
+
+  describe('resolveSafeAddresses', () => {
+    it('returns validated public IP literals without calling DNS', async () => {
+      const lookupSpy = jest.spyOn(dns, 'lookup');
+      await expect(resolveSafeAddresses('93.184.216.34')).resolves.toEqual([
+        { address: '93.184.216.34', family: 4 },
+      ]);
+      expect(lookupSpy).not.toHaveBeenCalled();
+    });
+
+    it('rejects non-public IP literals and mixed public/private DNS results', async () => {
+      await expect(resolveSafeAddresses('127.0.0.1')).rejects.toThrow(
+        SsrfBlockedError,
+      );
+      jest.spyOn(dns, 'lookup').mockResolvedValue([
+        { address: '93.184.216.34', family: 4 },
+        { address: '10.0.0.1', family: 4 },
+      ] as any);
+      await expect(resolveSafeAddresses('mixed.example.com')).rejects.toThrow(
+        SsrfBlockedError,
+      );
+    });
+  });
+
+  describe('createSafeProxyDispatcher', () => {
+    it('fails closed on unsupported proxy protocols', () => {
+      expect(() =>
+        createSafeProxyDispatcher('socks5://127.0.0.1:1080'),
+      ).toThrow('Unsupported proxy protocol: socks5:');
     });
   });
 

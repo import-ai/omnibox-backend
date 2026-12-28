@@ -1,8 +1,13 @@
 import { LookupAddress } from 'node:dns';
 import * as dns from 'node:dns/promises';
 import * as net from 'node:net';
+import { Duplex } from 'node:stream';
+import * as tls from 'node:tls';
 
 import { registerDecorator, ValidationOptions } from 'class-validator';
+import * as undici from 'undici';
+
+const PROXY_CONNECT_TIMEOUT_MS = 10_000;
 
 export class SsrfBlockedError extends Error {
   constructor(message: string) {
@@ -258,11 +263,20 @@ export function validateStaticRssUrl(rawUrl: string): URL {
   return parsed;
 }
 
-export async function assertSafeTargetUrl(rawUrl: string): Promise<URL> {
-  const parsed = validateStaticRssUrl(rawUrl);
-  const host = normalizeHost(parsed.hostname);
-  if (net.isIP(host) !== 0) {
-    return parsed;
+export async function resolveSafeAddresses(
+  hostname: string,
+): Promise<LookupAddress[]> {
+  const host = normalizeHost(hostname);
+  if (!host) {
+    throw new SsrfBlockedError('Missing hostname');
+  }
+
+  const ipVersion = net.isIP(host);
+  if (ipVersion !== 0) {
+    if (!isPublicIp(host)) {
+      throw new SsrfBlockedError(`Blocked non-public IP address: ${host}`);
+    }
+    return [{ address: host, family: ipVersion }];
   }
 
   let records: LookupAddress[];
@@ -284,12 +298,17 @@ export async function assertSafeTargetUrl(rawUrl: string): Promise<URL> {
     }
   }
 
+  return records;
+}
+
+export async function assertSafeTargetUrl(rawUrl: string): Promise<URL> {
+  const parsed = validateStaticRssUrl(rawUrl);
+  await resolveSafeAddresses(parsed.hostname);
   return parsed;
 }
 
 export function createSafeLookup(): net.LookupFunction {
   return (hostname, options, callback) => {
-    const normalizedHost = normalizeHost(hostname);
     const rawFamily = typeof options === 'number' ? options : options?.family;
     const family =
       rawFamily === 4 || rawFamily === 'IPv4'
@@ -299,47 +318,13 @@ export function createSafeLookup(): net.LookupFunction {
           : 0;
     const returnAll = typeof options === 'object' && options?.all === true;
 
-    const deliver = (records: LookupAddress[]) => {
-      for (const record of records) {
-        if (!isPublicIp(record.address)) {
-          callback(
-            new SsrfBlockedError(
-              `Blocked non-public address for host: ${hostname}`,
-            ),
-            '',
-          );
-          return;
-        }
-      }
-      const filtered =
-        family === 4 || family === 6
-          ? records.filter((record) => record.family === family)
-          : records;
-      if (filtered.length === 0) {
-        const err: NodeJS.ErrnoException = new Error(
-          `getaddrinfo ENOTFOUND ${hostname}`,
-        );
-        err.code = 'ENOTFOUND';
-        callback(err, '');
-        return;
-      }
-      if (returnAll) {
-        callback(null, filtered);
-      } else {
-        callback(null, filtered[0].address, filtered[0].family);
-      }
-    };
-
-    const ipVersion = net.isIP(normalizedHost);
-    if (ipVersion !== 0) {
-      deliver([{ address: normalizedHost, family: ipVersion }]);
-      return;
-    }
-
-    void dns
-      .lookup(normalizedHost, { all: true, verbatim: true })
+    void resolveSafeAddresses(hostname)
       .then((records) => {
-        if (!Array.isArray(records) || records.length === 0) {
+        const filtered =
+          family === 4 || family === 6
+            ? records.filter((record) => record.family === family)
+            : records;
+        if (filtered.length === 0) {
           const err: NodeJS.ErrnoException = new Error(
             `getaddrinfo ENOTFOUND ${hostname}`,
           );
@@ -347,7 +332,11 @@ export function createSafeLookup(): net.LookupFunction {
           callback(err, '');
           return;
         }
-        deliver(records);
+        if (returnAll) {
+          callback(null, filtered);
+        } else {
+          callback(null, filtered[0].address, filtered[0].family);
+        }
       })
       .catch((err: unknown) => {
         callback(
@@ -357,6 +346,184 @@ export function createSafeLookup(): net.LookupFunction {
           '',
         );
       });
+  };
+}
+
+function safeDestroySocket(socket?: Duplex | null): void {
+  if (!socket) {
+    return;
+  }
+  // undici removes all listeners from upgraded sockets; attach a no-op error
+  // handler before destroying so late socket errors do not crash the process.
+  socket.on('error', () => undefined);
+  socket.destroy();
+}
+
+export function createSafeProxyDispatcher(
+  proxyUrl: string,
+  tlsOptions?: Pick<tls.ConnectionOptions, 'ca'>,
+): { dispatcher: undici.Dispatcher; close: () => Promise<void> } {
+  const parsedProxy = new URL(proxyUrl);
+  if (parsedProxy.protocol !== 'http:' && parsedProxy.protocol !== 'https:') {
+    throw new Error(`Unsupported proxy protocol: ${parsedProxy.protocol}`);
+  }
+
+  const proxyHeaders: Record<string, string> = {};
+  if (parsedProxy.username !== '' || parsedProxy.password !== '') {
+    const credentials = `${decodeURIComponent(parsedProxy.username)}:${decodeURIComponent(parsedProxy.password)}`;
+    proxyHeaders['proxy-authorization'] =
+      `Basic ${Buffer.from(credentials).toString('base64')}`;
+  }
+
+  const proxyPool = new undici.Pool(parsedProxy.origin, {
+    connectTimeout: PROXY_CONNECT_TIMEOUT_MS,
+    headersTimeout: PROXY_CONNECT_TIMEOUT_MS,
+  });
+
+  const innerAgent = new undici.Agent({
+    connect: (opts, callback) => {
+      let settled = false;
+      const done = (
+        err: Error | null,
+        socket: net.Socket | tls.TLSSocket | null,
+      ) => {
+        if (settled) {
+          if (socket) {
+            safeDestroySocket(socket);
+          }
+          return;
+        }
+        settled = true;
+        if (err) {
+          callback(err, null);
+        } else if (socket) {
+          callback(null, socket);
+        } else {
+          callback(new Error('Proxy connect produced no socket'), null);
+        }
+      };
+
+      void (async () => {
+        try {
+          const rawHost = normalizeHost(opts.hostname);
+          const targetPort =
+            opts.port || (opts.protocol === 'https:' ? '443' : '80');
+          const addresses = await resolveSafeAddresses(rawHost);
+          const ordered = [...addresses].sort(
+            (a, b) => (a.family === 4 ? 0 : 1) - (b.family === 4 ? 0 : 1),
+          );
+
+          let lastError: Error | null = null;
+          for (const addr of ordered) {
+            const authority =
+              addr.family === 6
+                ? `[${addr.address}]:${targetPort}`
+                : `${addr.address}:${targetPort}`;
+
+            let connectRes: undici.Dispatcher.ConnectData;
+            try {
+              connectRes = await proxyPool.connect({
+                path: authority,
+                headers: {
+                  ...proxyHeaders,
+                  host: authority,
+                },
+                signal: AbortSignal.timeout(PROXY_CONNECT_TIMEOUT_MS),
+              });
+            } catch (err) {
+              lastError = err instanceof Error ? err : new Error(String(err));
+              continue;
+            }
+
+            const { statusCode, socket } = connectRes;
+            if (statusCode !== 200) {
+              safeDestroySocket(socket);
+              lastError = new Error(
+                `Proxy CONNECT failed with status ${statusCode}`,
+              );
+              continue;
+            }
+
+            if (opts.protocol === 'https:') {
+              const isIpLiteral = net.isIP(rawHost) !== 0;
+              const tlsSocket = await new Promise<tls.TLSSocket>(
+                (resolve, reject) => {
+                  let finished = false;
+                  const upgradedSocket = tls.connect({
+                    socket,
+                    ...(isIpLiteral
+                      ? {}
+                      : { servername: opts.servername || rawHost }),
+                    checkServerIdentity: (_host, cert) =>
+                      tls.checkServerIdentity(rawHost, cert),
+                    ...(tlsOptions?.ca ? { ca: tlsOptions.ca } : {}),
+                  });
+
+                  const finish = (
+                    tlsErr: Error | null,
+                    upgraded?: tls.TLSSocket,
+                  ) => {
+                    if (finished) {
+                      return;
+                    }
+                    finished = true;
+                    clearTimeout(timer);
+                    upgradedSocket.off('secureConnect', onSecureConnect);
+                    upgradedSocket.off('error', onError);
+                    upgradedSocket.off('close', onClose);
+                    if (tlsErr || !upgraded) {
+                      safeDestroySocket(upgradedSocket);
+                      safeDestroySocket(socket);
+                      reject(tlsErr ?? new Error('TLS handshake failed'));
+                    } else {
+                      resolve(upgraded);
+                    }
+                  };
+
+                  const onSecureConnect = () => finish(null, upgradedSocket);
+                  const onError = (tlsErr: Error) => finish(tlsErr);
+                  const onClose = () =>
+                    finish(new Error('TLS socket closed before handshake'));
+
+                  const timer = setTimeout(() => {
+                    finish(new Error('TLS handshake timed out'));
+                  }, PROXY_CONNECT_TIMEOUT_MS);
+
+                  upgradedSocket.once('secureConnect', onSecureConnect);
+                  upgradedSocket.once('error', onError);
+                  upgradedSocket.once('close', onClose);
+                },
+              );
+              done(null, tlsSocket);
+              return;
+            }
+
+            if (!(socket instanceof net.Socket)) {
+              safeDestroySocket(socket);
+              lastError = new Error('Proxy CONNECT returned non-Socket stream');
+              continue;
+            }
+
+            done(null, socket);
+            return;
+          }
+
+          done(
+            lastError ?? new Error(`Proxy CONNECT failed for ${rawHost}`),
+            null,
+          );
+        } catch (err) {
+          done(err instanceof Error ? err : new Error(String(err)), null);
+        }
+      })();
+    },
+  });
+
+  return {
+    dispatcher: innerAgent,
+    close: async () => {
+      await Promise.allSettled([innerAgent.close(), proxyPool.close()]);
+    },
   };
 }
 

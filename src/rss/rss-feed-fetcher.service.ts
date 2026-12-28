@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import {
   assertSafeTargetUrl,
   createSafeLookup,
+  createSafeProxyDispatcher,
   isSsrfBlockedError,
 } from 'omniboxd/rss/rss-ssrf-guard';
 import * as Parser from 'rss-parser';
@@ -23,20 +24,29 @@ export type ParsedFeedItem = ParsedFeed['items'][number];
 
 @Injectable()
 export class RssFeedFetcherService implements OnModuleDestroy {
-  // Uses OB_GLOBAL_PROXY when configured (leaving the proxy's own address
-  // unrestricted) and a safeLookup-backed Agent for direct egress to prevent
-  // DNS rebinding.
+  // Uses an IP-pinned proxy dispatcher when OB_GLOBAL_PROXY is configured
+  // (leaving the proxy's own address unrestricted while sending CONNECT to
+  // validated public IPs only) and a safeLookup-backed Agent for direct egress.
   private readonly dispatcher: undici.Dispatcher;
+  private readonly closeDispatcher: () => Promise<void>;
 
   constructor(configService: ConfigService) {
     const proxyUrl = configService.get<string>('OB_GLOBAL_PROXY', '');
-    this.dispatcher = proxyUrl
-      ? new undici.ProxyAgent(proxyUrl)
-      : new undici.Agent({ connect: { lookup: createSafeLookup() } });
+    if (proxyUrl) {
+      const { dispatcher, close } = createSafeProxyDispatcher(proxyUrl);
+      this.dispatcher = dispatcher;
+      this.closeDispatcher = close;
+    } else {
+      const agent = new undici.Agent({
+        connect: { lookup: createSafeLookup() },
+      });
+      this.dispatcher = agent;
+      this.closeDispatcher = () => agent.close();
+    }
   }
 
   async onModuleDestroy(): Promise<void> {
-    await this.dispatcher.close().catch(() => undefined);
+    await this.closeDispatcher().catch(() => undefined);
   }
 
   // Fetches and parses a feed. Returns the parsed feed, or null on any

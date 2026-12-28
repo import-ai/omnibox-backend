@@ -89,6 +89,7 @@ export class RssFoldersService {
     namespaceId: string,
     dto: CreateRssFolderRequestDto,
   ): Promise<RssFolderResponseDto> {
+    await this.assertCanEdit(namespaceId, dto.parentId, userId);
     const links = this.normalizeLinks(dto.links);
     await this.assertLinkLimit(namespaceId, links.length);
     // Network I/O must stay outside the DB transaction below.

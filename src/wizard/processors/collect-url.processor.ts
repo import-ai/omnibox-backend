@@ -4,7 +4,7 @@ import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { UpdateResourceDto } from 'omniboxd/namespace-resources/dto/update-resource.dto';
 import { NamespaceResourcesService } from 'omniboxd/namespace-resources/namespace-resources.service';
 import { ResourcesService } from 'omniboxd/resources/resources.service';
-import { Task } from 'omniboxd/tasks/tasks.entity';
+import { isResourceRetry, Task } from 'omniboxd/tasks/tasks.entity';
 import { isEmpty } from 'omniboxd/utils/is-empty';
 import { Processor } from 'omniboxd/wizard/processors/processor.abstract';
 
@@ -48,6 +48,7 @@ export class CollectUrlProcessor extends Processor {
             // Scraped titles may collide with an existing resource.
             autoRenameOnConflict: true,
             skipAttribution: true,
+            preserveUpdatedAt: isResourceRetry(task),
           },
         );
 

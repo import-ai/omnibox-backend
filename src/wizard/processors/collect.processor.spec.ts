@@ -182,6 +182,55 @@ describe('CollectProcessor', () => {
       });
     });
 
+    it.each([
+      {
+        retriedFromTaskId: 'prior',
+        inherited: false,
+        failed: true,
+        preserve: true,
+      },
+      {
+        retriedFromTaskId: 'prior',
+        inherited: false,
+        failed: false,
+        preserve: true,
+      },
+      {
+        retriedFromTaskId: null,
+        inherited: true,
+        failed: false,
+        preserve: true,
+      },
+      {
+        retriedFromTaskId: null,
+        inherited: false,
+        failed: false,
+        preserve: false,
+      },
+    ])(
+      'handles retry order on delivery: %j',
+      async ({ retriedFromTaskId, inherited, failed, preserve }) => {
+        resourcesService.getResourceOrFail.mockResolvedValue(
+          mockResource as Resource,
+        );
+        const task = createMockTask({
+          retriedFromTaskId,
+          payload: {
+            resource_id: 'test-resource-id',
+            resource_retry: inherited,
+          },
+          exception: failed ? { error: 'Failed' } : null,
+          output: failed ? null : { markdown: 'Parsed body' },
+        });
+        await processor.process(task);
+        expect(namespaceResourcesService.update.mock.calls[0][4]).toMatchObject(
+          {
+            preserveUpdatedAt: preserve,
+          },
+        );
+      },
+    );
+
     describe('exception handling', () => {
       it('should update resource with error content when task has exception', async () => {
         const task = createMockTask({

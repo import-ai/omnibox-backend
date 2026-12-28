@@ -115,6 +115,7 @@ describe('ResourceRetryService batch preparation', () => {
     await expect(
       service.retry('ns-1', 'user-1', 'resource-1', true),
     ).resolves.toEqual({ tasks: [], pre_check: denied });
+    expect(resourcesService.updateResource).not.toHaveBeenCalled();
     expect(preCheckUsage).toHaveBeenCalledWith(
       'ns-1',
       expect.objectContaining({
@@ -162,6 +163,9 @@ describe('ResourceRetryService batch preparation', () => {
 
     const rerun = await service.retry('ns-1', 'user-1', 'resource-1');
 
+    expect(resourcesService.updateResource.mock.calls[0][6]).toMatchObject({
+      preserveUpdatedAt: true,
+    });
     expect(events).toEqual([
       'prepare:task-1',
       'prepare:task-2',
@@ -268,6 +272,9 @@ describe('ResourceRetryService batch preparation', () => {
     expect(wizardTaskService.emitFileReaderTask).toHaveBeenCalledWith(
       'user-1',
       blank,
+      undefined,
+      undefined,
+      { resourceRetry: true },
     );
     expect(rerun).toHaveLength(1);
     expect(rerun[0]).toMatchObject({ id: 'blank-task' });

@@ -86,6 +86,7 @@ import { TrashListResponseDto } from './dto/trash-list-response.dto';
 
 export interface UpdateResourceOptions {
   parseErrorTaskId?: string;
+  preserveUpdatedAt?: boolean;
   /** Rename the target when the requested name collides instead of failing. */
   autoRenameOnConflict?: boolean;
   /** Join an existing transaction instead of opening one for comment sync. */
@@ -1897,6 +1898,7 @@ export class NamespaceResourcesService {
         historyLimit,
         skipAttribution,
         parseErrorTaskId: options.parseErrorTaskId,
+        preserveUpdatedAt: options.preserveUpdatedAt,
       },
     );
     if (

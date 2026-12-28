@@ -188,7 +188,13 @@ export class ResourceRetryService {
     userId: string,
   ): Promise<Task> {
     if (resource.resourceType === ResourceType.FILE && resource.fileId) {
-      return await this.wizardTaskService.emitFileReaderTask(userId, resource);
+      return await this.wizardTaskService.emitFileReaderTask(
+        userId,
+        resource,
+        undefined,
+        undefined,
+        { resourceRetry: true },
+      );
     }
     const url = resource.attrs?.url;
     if (resource.resourceType === ResourceType.LINK && url) {
@@ -197,6 +203,8 @@ export class ResourceRetryService {
         resource.namespaceId,
         resource.id,
         { url },
+        undefined,
+        { resourceRetry: true },
       );
     }
     const message = this.i18n.t('task.errors.nothingToRetry');
@@ -271,6 +279,7 @@ export class ResourceRetryService {
       false,
       {
         skipAttribution: true,
+        preserveUpdatedAt: true,
         ...(staleError && { clearOnlyIfContent: resource.content }),
       },
     );

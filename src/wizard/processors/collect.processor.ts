@@ -5,7 +5,7 @@ import { UpdateResourceDto } from 'omniboxd/namespace-resources/dto/update-resou
 import { NamespaceResourcesService } from 'omniboxd/namespace-resources/namespace-resources.service';
 import { ResourcesService } from 'omniboxd/resources/resources.service';
 import { TagService } from 'omniboxd/tag/tag.service';
-import { Task } from 'omniboxd/tasks/tasks.entity';
+import { isResourceRetry, Task } from 'omniboxd/tasks/tasks.entity';
 import { isEmpty } from 'omniboxd/utils/is-empty';
 import { Transaction } from 'omniboxd/utils/transaction-utils';
 import { hasDeliverableContent } from 'omniboxd/wizard/processors/deliverable-content';
@@ -46,6 +46,7 @@ export class CollectProcessor extends Processor {
         {
           parseErrorTaskId: task.id,
           skipAttribution: true,
+          preserveUpdatedAt: isResourceRetry(task),
           tx,
         },
       );
@@ -100,6 +101,7 @@ export class CollectProcessor extends Processor {
           // AI-generated titles may collide with an existing resource.
           autoRenameOnConflict: true,
           skipAttribution: true,
+          preserveUpdatedAt: isResourceRetry(task),
           tx,
         },
       );

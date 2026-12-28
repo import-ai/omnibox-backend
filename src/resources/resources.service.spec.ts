@@ -189,6 +189,26 @@ describe('ResourcesService', () => {
       expect(repo.update.mock.calls[1][1].attrs).toEqual(attrs);
     });
 
+    it('retains the current database timestamp only for retry writes', async () => {
+      const { service, repo } = createService();
+      tx.entityManager.getRepository.mockReturnValue(repo);
+      for (const preserveUpdatedAt of [true, false]) {
+        await service.updateResource(
+          'namespace-id',
+          'resource-id',
+          'user-id',
+          { content: 'New content' },
+          tx,
+          false,
+          { historyLimit: 3, preserveUpdatedAt },
+        );
+      }
+      const [retry, edit] = repo.update.mock.calls;
+      expect(retry[1].updatedAt()).toBe('"updated_at"');
+      expect(retry[1].content).toBe('New content');
+      expect(edit[1]).not.toHaveProperty('updatedAt');
+    });
+
     it('skips contributor recording for system writes', async () => {
       const { service, repo, resourceContributorsService } = createService();
       tx.entityManager.getRepository.mockReturnValue(repo);

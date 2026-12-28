@@ -810,6 +810,7 @@ export class ResourcesService {
       skipAttribution?: boolean;
       parseErrorTaskId?: string;
       clearOnlyIfContent?: string;
+      preserveUpdatedAt?: boolean;
     },
   ): Promise<void> {
     if (
@@ -1022,6 +1023,9 @@ export class ResourcesService {
       { namespaceId, id: resourceId },
       {
         ...updatedProps,
+        // Let PostgreSQL retain the locked row's exact timestamp (including
+        // sub-millisecond precision), never a snapshot taken before a user edit.
+        ...(options?.preserveUpdatedAt && { updatedAt: () => '"updated_at"' }),
         ...(trackRevision && {
           version: oldResource.version + 1,
           revisionCreatedAt: () => 'clock_timestamp()',

@@ -44,6 +44,7 @@ export class CollectProcessor extends Processor {
           content,
         }),
         {
+          parseErrorTaskId: task.id,
           skipAttribution: true,
           tx,
         },

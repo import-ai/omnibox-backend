@@ -1,5 +1,6 @@
 {
   "errors": {
+    "parseFailed": "Parsing failed. Please retry.",
     "taskNotFound": "Task {id} not found",
     "taskAlreadyCanceled": "Task is already canceled",
     "cannotCancelFinished": "Cannot cancel a finished task",

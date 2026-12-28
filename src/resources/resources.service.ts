@@ -808,6 +808,8 @@ export class ResourcesService {
        * person editing the resource should show up as a collaborator.
        */
       skipAttribution?: boolean;
+      parseErrorTaskId?: string;
+      clearOnlyIfContent?: string;
     },
   ): Promise<void> {
     if (
@@ -859,6 +861,20 @@ export class ResourcesService {
       );
     }
     const behavior = behaviorContext.getStore();
+    // Recheck under the row lock. A user may edit while a retry is being
+    // prepared or before the worker reports its failure.
+    if (
+      options?.clearOnlyIfContent !== undefined &&
+      oldResource.content !== options.clearOnlyIfContent
+    )
+      return;
+    if (
+      options?.parseErrorTaskId &&
+      oldResource.content &&
+      !oldResource.attrs?.parse_error_task_id
+    )
+      return;
+
     if (behavior?.action_type === 'resource_edit') {
       behavior.changed =
         (props.name !== undefined && props.name !== oldResource.name) ||
@@ -954,6 +970,22 @@ export class ResourcesService {
 
     const contentChanged =
       props.content !== undefined && props.content !== oldResource.content;
+    const marker = 'parse_error_task_id';
+    if (
+      options?.parseErrorTaskId ||
+      oldResource.attrs?.[marker] ||
+      props.attrs?.[marker]
+    ) {
+      const attrs = {
+        ...(props.attrs === undefined ? oldResource.attrs : props.attrs),
+      };
+      const source =
+        options?.parseErrorTaskId ??
+        (contentChanged ? undefined : oldResource.attrs?.[marker]);
+      if (source) attrs[marker] = source;
+      else delete attrs[marker];
+      updatedProps.attrs = attrs;
+    }
     const explicitNameChanged =
       props.name !== undefined &&
       props.name !== oldResource.name &&
@@ -965,6 +997,7 @@ export class ResourcesService {
       isContentResourceType(oldResource.resourceType) &&
       (contentChanged || nameChanged || options?.forceRevision);
     if (
+      !options?.parseErrorTaskId &&
       isNameContentOnlyUpdate(props) &&
       !options?.forceRevision &&
       !contentChanged &&

@@ -203,7 +203,7 @@ describe('CollectProcessor', () => {
           'test-resource-id',
           {
             namespaceId: 'test-namespace',
-            content: 'error',
+            content: 'task.errors.parseFailed',
             attrs: undefined,
             tag_ids: undefined,
             parentId: undefined,

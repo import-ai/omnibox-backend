@@ -104,6 +104,7 @@ export class ResourceRetryService {
       resource.content,
       tasks.filter((task) => PARSE_FUNCTIONS.has(task.function)),
       this.i18n,
+      resource.attrs?.parse_error_task_id,
     );
 
     let result: PreCheckResult = { allowed: true, code: null };
@@ -268,7 +269,10 @@ export class ResourceRetryService {
       { ...(staleError ? { content: '' } : {}), ...(rename ? { name } : {}) },
       undefined,
       false,
-      { skipAttribution: true },
+      {
+        skipAttribution: true,
+        ...(staleError && { clearOnlyIfContent: resource.content }),
+      },
     );
   }
 }

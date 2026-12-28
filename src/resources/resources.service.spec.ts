@@ -128,6 +128,67 @@ describe('ResourcesService', () => {
       expect(repo.update).toHaveBeenCalledTimes(1);
     });
 
+    it('does not overwrite user content with a late failure or retry cleanup', async () => {
+      const { service, repo } = createService();
+      tx.entityManager.getRepository.mockReturnValue(repo);
+      for (const options of [
+        { parseErrorTaskId: 'failed' },
+        { clearOnlyIfContent: 'error' },
+      ]) {
+        await service.updateResource(
+          'namespace-id',
+          'resource-id',
+          'user-id',
+          {
+            content: options.parseErrorTaskId
+              ? 'Parsing failed. Please retry.'
+              : '',
+          },
+          tx,
+          false,
+          { historyLimit: 3, skipAttribution: true, ...options },
+        );
+      }
+      expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it('marks a generated body without losing metadata, then removes the marker on edit', async () => {
+      const { service, repo } = createService();
+      tx.entityManager.getRepository.mockReturnValue(repo);
+      const initial = await repo.findOne();
+      const attrs = { url: 'example' };
+      repo.findOne.mockResolvedValue({ ...initial, content: '', attrs });
+      await service.updateResource(
+        'namespace-id',
+        'resource-id',
+        'user-id',
+        { content: 'Parsing failed. Please retry.' },
+        tx,
+        false,
+        { historyLimit: 3, parseErrorTaskId: 'failed', skipAttribution: true },
+      );
+      const generated = repo.update.mock.calls[0][1];
+      expect(generated.attrs).toEqual({
+        ...attrs,
+        parse_error_task_id: 'failed',
+      });
+      repo.findOne.mockResolvedValue({
+        ...initial,
+        content: generated.content,
+        attrs: generated.attrs,
+      });
+      await service.updateResource(
+        'namespace-id',
+        'resource-id',
+        'user-id',
+        { content: 'User notes', attrs: generated.attrs },
+        tx,
+        false,
+        { historyLimit: 3 },
+      );
+      expect(repo.update.mock.calls[1][1].attrs).toEqual(attrs);
+    });
+
     it('skips contributor recording for system writes', async () => {
       const { service, repo, resourceContributorsService } = createService();
       tx.entityManager.getRepository.mockReturnValue(repo);

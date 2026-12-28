@@ -49,3 +49,27 @@ it('uses the task creator language rather than the worker callback language', ()
     'task.errors.fileSizeLimitExceeded: zh 10',
   );
 });
+
+it('recognizes localized system text across languages but never a similar user edit', () => {
+  const task = {
+    id: 'failed',
+    exception: { error: 'private stack' },
+  } as unknown as Task;
+  for (const [lang, expected] of [
+    ['zh', '解析失败，请重试'],
+    ['en', 'Parsing failed. Please retry.'],
+  ]) {
+    expect(buildTaskErrorContent(task, undefined, lang)).toBe(expected);
+    expect(isTaskErrorContent(expected, [task], undefined, task.id)).toBe(true);
+    expect(isTaskErrorContent(expected, [task], undefined, 'another')).toBe(
+      false,
+    );
+    expect(isTaskErrorContent(expected, [task])).toBe(false);
+    expect(isTaskErrorContent(expected + ' ', [task], undefined, task.id)).toBe(
+      false,
+    );
+  }
+  expect(isTaskErrorContent('error', [task])).toBe(true);
+  expect(isTaskErrorContent('error', [])).toBe(false);
+  expect(isTaskErrorContent('error notes', [task])).toBe(false);
+});

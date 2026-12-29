@@ -1,6 +1,8 @@
 {
   "imageUpgradeRequired": "[This message contains an image. Upgrade the app to view it.]",
   "errors": {
+    "feedbackUnavailable": "This answer cannot receive feedback.",
+    "feedbackConflict": "This feedback operation has already been used.",
     "accessDenied": "You do not have permission to access this conversation",
     "invalidHistory": "Invalid conversation history request",
     "notFound": "Conversation not found"

@@ -13,6 +13,7 @@ import { WizardAPIModule } from 'omniboxd/wizard-api/wizard-api.module';
 import { MessagesModule } from '../messages/messages.module';
 import { NamespacesModule } from '../namespaces/namespaces.module';
 import { UserModule } from '../user/user.module';
+import { AnswerFeedbackService } from './answer-feedback.service';
 import { ConversationHistoryService } from './conversation-history.service';
 
 @Module({
@@ -26,7 +27,11 @@ import { ConversationHistoryService } from './conversation-history.service';
     ConversationSharesModule,
     TypeOrmModule.forFeature([Conversation]),
   ],
-  providers: [ConversationsService, ConversationHistoryService],
+  providers: [
+    ConversationsService,
+    ConversationHistoryService,
+    AnswerFeedbackService,
+  ],
   controllers: [
     ConversationsController,
     SharedConversationsController,

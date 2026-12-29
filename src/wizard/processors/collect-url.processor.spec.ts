@@ -100,7 +100,7 @@ describe('CollectUrlProcessor', () => {
       await expect(processor.process(task)).rejects.toThrow(AppException);
     });
 
-    it('should prefix resource name when collect_url fails', async () => {
+    it('should preserve resource name when collect_url fails', async () => {
       const task = createMockTask({
         exception: { error: 'scrape failed' },
       });
@@ -111,27 +111,11 @@ describe('CollectUrlProcessor', () => {
 
       const result = await processor.process(task);
 
-      expect(resourcesService.getResourceOrFail).toHaveBeenCalledWith(
-        'test-namespace',
-        'test-resource-id',
-      );
-      expect(namespaceResourcesService.update).toHaveBeenCalledWith(
-        'test-namespace',
-        'test-user',
-        'test-resource-id',
-        expect.objectContaining({
-          namespaceId: 'test-namespace',
-          name: '❌ https://example.com',
-        }),
-        expect.objectContaining({
-          autoRenameOnConflict: true,
-          skipAttribution: true,
-        }),
-      );
+      expect(namespaceResourcesService.update).not.toHaveBeenCalled();
       expect(result).toEqual({});
     });
 
-    it('should prefix resource name when web_analysis fails after a scraped title', async () => {
+    it('should preserve resource name when web_analysis fails after a scraped title', async () => {
       const task = createMockTask({
         function: 'web_analysis',
         exception: { error: 'analysis failed' },
@@ -144,21 +128,10 @@ describe('CollectUrlProcessor', () => {
 
       await processor.process(task);
 
-      expect(namespaceResourcesService.update).toHaveBeenCalledWith(
-        'test-namespace',
-        'test-user',
-        'test-resource-id',
-        expect.objectContaining({
-          name: '❌ Example Title',
-        }),
-        expect.objectContaining({
-          autoRenameOnConflict: true,
-          skipAttribution: true,
-        }),
-      );
+      expect(namespaceResourcesService.update).not.toHaveBeenCalled();
     });
 
-    it('should not double-prefix resource name on retry', async () => {
+    it('should preserve legacy resource name on retry', async () => {
       const task = createMockTask({
         exception: { error: 'scrape failed' },
       });
@@ -170,18 +143,7 @@ describe('CollectUrlProcessor', () => {
 
       await processor.process(task);
 
-      expect(namespaceResourcesService.update).toHaveBeenCalledWith(
-        'test-namespace',
-        'test-user',
-        'test-resource-id',
-        expect.objectContaining({
-          name: '❌ https://example.com',
-        }),
-        expect.objectContaining({
-          autoRenameOnConflict: true,
-          skipAttribution: true,
-        }),
-      );
+      expect(namespaceResourcesService.update).not.toHaveBeenCalled();
     });
 
     it('should update resource name from scraped title on success', async () => {

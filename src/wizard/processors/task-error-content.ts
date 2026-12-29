@@ -41,6 +41,23 @@ export function buildTaskErrorContent(
   i18n?: I18nService,
   lang?: string,
 ): string {
+  const text = originalTaskErrorContent(task, i18n, lang);
+  if (text !== 'error') return text;
+  const language = lang ?? task.payload?.user?.options?.language;
+  const locale =
+    typeof language === 'string' && language.startsWith('zh') ? 'zh' : 'en';
+  return (
+    i18n?.t('task.errors.parseFailed', { lang: locale }) ??
+    (locale === 'zh' ? '解析失败，请重试' : 'Parsing failed. Please retry.')
+  );
+}
+
+// Also used to recognize the exact legacy sentinel, never an arbitrary body.
+function originalTaskErrorContent(
+  task: Task,
+  i18n?: I18nService,
+  lang?: string,
+): string {
   const exceptionType = (task.exception as any)?.type;
   const exceptionCode = (task.exception as any)?.code;
   const exceptionError = (task.exception as any)?.error;
@@ -152,17 +169,25 @@ export function isTaskErrorContent(
   content: string,
   tasks: Task[],
   i18n?: I18nService,
+  sourceTaskId?: string,
 ): boolean {
-  const trimmed = content.trim();
-  if (!trimmed) {
+  if (!content.trim()) {
     return false;
   }
   return tasks.some(
     (task) =>
       task.exception &&
       !isEmpty(task.exception) &&
-      [undefined, 'zh', 'en'].some(
-        (lang) => buildTaskErrorContent(task, i18n, lang).trim() === trimmed,
-      ),
+      (!sourceTaskId || sourceTaskId === task.id) &&
+      [undefined, 'zh', 'en'].some((lang) => {
+        const previous = originalTaskErrorContent(task, i18n, lang);
+        if (previous === content) return true;
+        // A localized sentence alone is not proof this is generated content.
+        return (
+          !!sourceTaskId &&
+          previous === 'error' &&
+          buildTaskErrorContent(task, i18n, lang) === content
+        );
+      }),
   );
 }

@@ -35,6 +35,7 @@ class TaskDtoBase {
     if (
       [
         'INSUFFICIENT_CREDITS',
+        'INSUFFICIENT_QUOTA',
         'FILE_SIZE_LIMIT_EXCEEDED',
         'DOC_PARSE_LIMIT_EXCEEDED',
         'VIDEO_AUDIO_PARSE_LIMIT_EXCEEDED',

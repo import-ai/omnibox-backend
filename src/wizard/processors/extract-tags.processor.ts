@@ -4,7 +4,7 @@ import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { UpdateResourceDto } from 'omniboxd/namespace-resources/dto/update-resource.dto';
 import { NamespaceResourcesService } from 'omniboxd/namespace-resources/namespace-resources.service';
 import { TagService } from 'omniboxd/tag/tag.service';
-import { Task } from 'omniboxd/tasks/tasks.entity';
+import { isResourceRetry, Task } from 'omniboxd/tasks/tasks.entity';
 import { isEmpty } from 'omniboxd/utils/is-empty';
 import { ExtractTagsOutputDto } from 'omniboxd/wizard/processors/dto/extract-tags.output.dto';
 import { Processor } from 'omniboxd/wizard/processors/processor.abstract';
@@ -53,7 +53,7 @@ export class ExtractTagsProcessor extends Processor {
           namespaceId: task.namespaceId,
           tag_ids: tagIds,
         }),
-        { skipAttribution: true },
+        { skipAttribution: true, preserveUpdatedAt: isResourceRetry(task) },
       );
 
       return { resourceId, tags: tagNames, tagIds };

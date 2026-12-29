@@ -15,6 +15,7 @@ import { In, IsNull, Repository } from 'typeorm';
 import { gzipSync } from 'zlib';
 
 import { TaskDto, TaskMetaDto } from './dto/task.dto';
+import { parseStatus, ResourceParseStatus } from './parse-status';
 
 // Functions that only the pro wizard can handle. When OBB_PRO_URL is unset, no
 // worker ever polls for these, so emitting them normally would leave the task
@@ -73,6 +74,49 @@ export interface RerunPlan {
 
 @Injectable()
 export class TasksService {
+  async getParseStatusByResourceIds(namespaceId: string, ids: string[]) {
+    const result = new Map<string, ResourceParseStatus>();
+    if (!ids.length) return result;
+    const rows = await this.taskRepository.find({
+      select: {
+        id: true,
+        resourceId: true,
+        status: true,
+        exception: true,
+        payload: true,
+        retriedFromTaskId: true,
+        createdAt: true,
+      },
+      where: {
+        namespaceId,
+        resourceId: In(ids),
+        function: In([...PARSE_FUNCTIONS]),
+        deletedAt: IsNull(),
+      },
+      order: { createdAt: 'DESC', id: 'DESC' },
+    });
+    const groups = new Map<string, Task[]>();
+    for (const row of rows) {
+      if (!row.resourceId) continue;
+      const list = groups.get(row.resourceId) ?? [];
+      list.push(row);
+      groups.set(row.resourceId, list);
+    }
+    for (const [id, group] of groups) result.set(id, parseStatus(group));
+    return result;
+  }
+  async resourceParseStates(
+    ns: string,
+    resources: { id: string; resourceType: string }[],
+  ) {
+    return this.getParseStatusByResourceIds(
+      ns,
+      resources
+        .filter((r) => r.resourceType === 'file' || r.resourceType === 'link')
+        .map((r) => r.id),
+    );
+  }
+
   private readonly proUrl: string | undefined;
   private readonly gzipHtmlFolder: string = 'collect/html/gzip';
   private readonly maxRetries: number;

@@ -1,16 +1,22 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { createHash, timingSafeEqual } from 'crypto';
 import { I18nService } from 'nestjs-i18n';
-import { WechatCheckResponseDto } from 'omniboxd/auth/dto/wechat-login.dto';
+import {
+  H5Invite,
+  H5RegistrationPage,
+  WechatCheckResponseDto,
+} from 'omniboxd/auth/dto/wechat-login.dto';
 import { SocialService } from 'omniboxd/auth/social.service';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { NamespacesService } from 'omniboxd/namespaces/namespaces.service';
 import { CreateUserBindingDto } from 'omniboxd/user/dto/create-user-binding.dto';
 import { User } from 'omniboxd/user/entities/user.entity';
 import { UserService } from 'omniboxd/user/user.service';
-import { transaction } from 'omniboxd/utils/transaction-utils';
+import { Transaction, transaction } from 'omniboxd/utils/transaction-utils';
 import { DataSource } from 'typeorm';
 
 export interface WechatUserInfo {
@@ -173,11 +179,24 @@ export class WechatService {
     };
   }
 
+  onH5Signup?: (id: string, invite: H5Invite) => Promise<H5Invite['result']>;
+  // Return true only after recording the event in the signup transaction.
+  // Isolate optional writes with a savepoint and defer delivery until commit.
+  onH5Registration?: (
+    tx: Transaction,
+    id: string,
+    pageId?: H5RegistrationPage,
+  ) => Promise<boolean>;
+
   async authUrl(
     source: 'h5' | 'web' = 'web',
     h5Redirect?: string,
     redirectUrl?: string,
     deviceToken?: string,
+    code?: string,
+    inviteSource?: string,
+    reportRegistration = false,
+    pageId?: string,
   ): Promise<string> {
     const state = await this.socialService.generateState(
       'weixin',
@@ -190,6 +209,20 @@ export class WechatService {
       stateInfo['source'] = source;
       if (deviceToken) {
         stateInfo.deviceTokenHash = this.hashDeviceToken(deviceToken);
+        if (source === 'h5' && reportRegistration) {
+          stateInfo.reportRegistration = true;
+          if (pageId === 'login_page' || pageId === 'register_page') {
+            stateInfo.registrationPageId = pageId;
+          }
+        }
+        if (source === 'h5' && typeof inviteSource === 'string') {
+          const from =
+            inviteSource === 'link' || inviteSource === 'qr_code'
+              ? inviteSource
+              : 'manual';
+          const valid = typeof code === 'string' && /^\d{6}$/.test(code);
+          stateInfo.invite = { code: valid ? code : '', source: from };
+        }
       }
       if (h5Redirect) {
         stateInfo['h5_redirect'] = h5Redirect;
@@ -210,9 +243,7 @@ export class WechatService {
     }
     this.assertDeviceToken(stateInfo.deviceTokenHash, deviceToken);
 
-    const userInfo = stateInfo.userInfo as
-      | { id?: string; access_token?: string }
-      | undefined;
+    const { userInfo } = stateInfo;
     if (userInfo?.id && userInfo?.access_token) {
       await this.socialService.deleteState(state);
       return {
@@ -220,6 +251,9 @@ export class WechatService {
         user: {
           id: userInfo.id,
           access_token: userInfo.access_token,
+          is_new_user: userInfo.is_new_user === true,
+          registration_reported: userInfo.registration_reported,
+          invite: userInfo.invite,
         },
       };
     }
@@ -232,7 +266,7 @@ export class WechatService {
     code: string,
     lang?: string,
     deviceToken?: string,
-  ): Promise<{ id: string; access_token: string }> {
+  ): Promise<{ id: string; access_token: string; is_new_user: boolean }> {
     const stateInfo = await this.socialService.getState(state);
     if (!stateInfo || stateInfo.type !== 'weixin') {
       const message = this.i18n.t('auth.errors.invalidStateIdentifier');
@@ -244,23 +278,59 @@ export class WechatService {
     }
     this.assertDeviceToken(stateInfo.deviceTokenHash, deviceToken);
 
-    const userInfo = stateInfo.userInfo as
-      | { id?: string; access_token?: string }
-      | undefined;
+    const { userInfo } = stateInfo;
     if (userInfo?.id && userInfo?.access_token) {
       return {
         id: userInfo.id,
         access_token: userInfo.access_token,
+        is_new_user: userInfo.is_new_user === true,
       };
     }
 
-    const loginData = await this.resolveMiniProgramLogin(code, lang);
-    stateInfo.userInfo = {
+    let reported = false;
+    const loginData = await this.resolveMiniProgramLogin(
+      code,
+      lang,
+      async (tx, id) => {
+        if (!stateInfo.reportRegistration || !this.onH5Registration) return;
+        try {
+          reported =
+            (await this.onH5Registration(
+              tx,
+              id,
+              stateInfo.registrationPageId,
+            )) === true;
+        } catch {
+          this.logger.warn('H5 registration reporting deferred to the browser');
+        }
+      },
+    );
+    const user = {
       id: loginData.id,
       access_token: loginData.access_token,
+      is_new_user: loginData.is_new_user,
+    };
+    const invite = user.is_new_user ? stateInfo.invite : undefined;
+    const enroll = this.onH5Signup;
+    if (invite && enroll) {
+      try {
+        const attempt = () => enroll(user.id, invite);
+        // Do not block sign-in on a slow campaign service.
+        invite.result = await Promise.race([
+          attempt().catch(() => delay(250).then(attempt)),
+          delay(2000, undefined, { ref: false }),
+        ]);
+      } catch {
+        this.logger.warn('H5 signup attribution pending browser retry');
+      }
+    }
+    stateInfo.userInfo = {
+      ...user,
+      invite,
+      registration_reported: reported || undefined,
     };
     await this.socialService.updateState(state, stateInfo);
-    return stateInfo.userInfo;
+    return user;
   }
 
   async handleCallback(
@@ -305,6 +375,7 @@ export class WechatService {
         );
         const returnValue = {
           isBinding: true,
+          is_new_user: false,
           id: wechatUser.id,
           access_token: this.jwtService.sign({
             sub: wechatUser.id,
@@ -326,6 +397,7 @@ export class WechatService {
       });
       const returnValue = {
         isBinding: true,
+        is_new_user: false,
         id: existingUser.id,
         access_token: this.jwtService.sign({
           sub: existingUser.id,
@@ -342,6 +414,7 @@ export class WechatService {
     const wechatUser = await this.userService.findByLoginId(userData.unionid);
     if (wechatUser) {
       const returnValue = {
+        is_new_user: false,
         id: wechatUser.id,
         access_token: this.jwtService.sign({
           sub: wechatUser.id,
@@ -384,6 +457,7 @@ export class WechatService {
         registrationNamespaceId: namespace.id,
       });
       const returnValue = {
+        is_new_user: true,
         id: wechatUser.id,
         access_token: this.jwtService.sign({
           sub: wechatUser.id,
@@ -688,7 +762,13 @@ export class WechatService {
   private async resolveMiniProgramLogin(
     code: string,
     lang?: string,
-  ): Promise<any> {
+    onSignup?: (tx: Transaction, id: string) => Promise<void>,
+  ): Promise<{
+    id: string;
+    username: string;
+    access_token: string;
+    is_new_user: boolean;
+  }> {
     if (!this.miniProgramAppId || !this.miniProgramAppSecret) {
       const message = this.i18n.t('auth.errors.miniProgramNotConfigured', {
         defaultValue: 'WeChat MiniProgram is not configured',
@@ -749,6 +829,7 @@ export class WechatService {
       });
 
       return {
+        is_new_user: false,
         id: wechatUser.id,
         username: wechatUser.username,
         access_token: this.jwtService.sign({
@@ -788,7 +869,9 @@ export class WechatService {
       await manager.update(User, wechatUser.id, {
         registrationNamespaceId: namespace.id,
       });
+      await onSignup?.(tx, wechatUser.id);
       return {
+        is_new_user: true,
         id: wechatUser.id,
         username: wechatUser.username,
         access_token: this.jwtService.sign({

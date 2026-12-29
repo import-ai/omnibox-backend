@@ -29,6 +29,7 @@ import {
   candidateSelectColumns,
 } from 'omniboxd/smart-folders/smart-folders-sql-prefilter';
 import { TagService } from 'omniboxd/tag/tag.service';
+import { TasksService } from 'omniboxd/tasks/tasks.service';
 import { transaction } from 'omniboxd/utils/transaction-utils';
 import { DataSource, In, Repository } from 'typeorm';
 
@@ -54,6 +55,7 @@ export class SmartFoldersService implements ISmartFoldersService {
     private readonly quotaService: SmartFoldersQuotaService,
     private readonly tagService: TagService,
     private readonly i18n: I18nService,
+    private readonly tasksService?: TasksService,
   ) {}
 
   async create(
@@ -222,7 +224,10 @@ export class SmartFoldersService implements ISmartFoldersService {
       limit === undefined
         ? visible.slice(offset)
         : visible.slice(offset, offset + limit);
-    await this.attachContentSnippets(namespaceId, paged);
+    const [states] = await Promise.all([
+      this.tasksService?.resourceParseStates(namespaceId, paged),
+      this.attachContentSnippets(namespaceId, paged),
+    ]);
     const pagedParents = paged
       .map((resource) => parentMap.get(resource.id))
       .filter(
@@ -240,6 +245,8 @@ export class SmartFoldersService implements ISmartFoldersService {
         ResourceSummaryDto.fromEntity(
           resource,
           !!hasChildrenMap.get(resource.id),
+          undefined,
+          states?.get(resource.id),
         ),
       ),
       total,

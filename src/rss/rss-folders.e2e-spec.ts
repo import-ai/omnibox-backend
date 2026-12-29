@@ -1090,15 +1090,65 @@ describe('RssFoldersController (e2e)', () => {
     'http://192.168.1.1/rss.xml',
     'http://public.example.com@127.0.0.1/rss.xml',
     'http://minio:9000/rss.xml',
-  ])('rejects SSRF URL %s at DTO validation without fetching', async (url) => {
+  ])(
+    'rejects SSRF URL %s with 422 rss_feed_invalid without DNS or fetch',
+    async (url) => {
+      dnsLookupSpy.mockClear();
+      fetchSpy.mockClear();
+
+      const response = await createFolder({
+        name: 'SSRF Blocked',
+        parent_id: client.namespace.root_resource_id,
+        links: [{ url }],
+      }).expect(HttpStatus.UNPROCESSABLE_ENTITY);
+
+      expect(response.body.code).toBe('rss_feed_invalid');
+      expect(response.body.failed).toEqual([{ index: 0, url }]);
+      expect(dnsLookupSpy).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['ftp://example.com/feed.xml', 'file:///etc/passwd'])(
+    'rejects non-HTTP(S) URL %s at DTO validation with 400 without DNS or fetch',
+    async (url) => {
+      dnsLookupSpy.mockClear();
+      fetchSpy.mockClear();
+
+      await createFolder({
+        name: 'Bad Scheme',
+        parent_id: client.namespace.root_resource_id,
+        links: [{ url }],
+      }).expect(HttpStatus.BAD_REQUEST);
+
+      expect(dnsLookupSpy).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects updating rss folder config with a loopback URL with 422 rss_feed_invalid without DNS or fetch', async () => {
+    const created = (
+      await createFolder({
+        name: 'Config SSRF Check',
+        parent_id: client.namespace.root_resource_id,
+        links: [{ url: 'https://example.com/feed' }],
+      }).expect(HttpStatus.CREATED)
+    ).body;
+
+    dnsLookupSpy.mockClear();
     fetchSpy.mockClear();
 
-    await createFolder({
-      name: 'SSRF Blocked',
-      parent_id: client.namespace.root_resource_id,
-      links: [{ url }],
-    }).expect(HttpStatus.BAD_REQUEST);
+    const blockedUrl = 'http://127.0.0.1:8080/rss.xml';
+    const response = await client
+      .patch(
+        `/api/v1/namespaces/${client.namespace.id}/rss-folders/${created.resource.id}/config`,
+      )
+      .send({ links: [{ url: blockedUrl }] })
+      .expect(HttpStatus.UNPROCESSABLE_ENTITY);
 
+    expect(response.body.code).toBe('rss_feed_invalid');
+    expect(response.body.failed).toEqual([{ index: 0, url: blockedUrl }]);
+    expect(dnsLookupSpy).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 

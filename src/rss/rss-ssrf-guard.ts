@@ -4,7 +4,6 @@ import * as net from 'node:net';
 import { Duplex } from 'node:stream';
 import * as tls from 'node:tls';
 
-import { registerDecorator, ValidationOptions } from 'class-validator';
 import * as undici from 'undici';
 
 const PROXY_CONNECT_TIMEOUT_MS = 10_000;
@@ -524,29 +523,5 @@ export function createSafeProxyDispatcher(
     close: async () => {
       await Promise.allSettled([innerAgent.close(), proxyPool.close()]);
     },
-  };
-}
-
-export function IsSafeRssUrl(validationOptions?: ValidationOptions) {
-  return function (object: object, propertyName: string) {
-    registerDecorator({
-      name: 'isSafeRssUrl',
-      target: object.constructor,
-      propertyName,
-      options: validationOptions,
-      validator: {
-        validate(value: unknown): boolean {
-          if (typeof value !== 'string') {
-            return false;
-          }
-          try {
-            validateStaticRssUrl(value);
-            return true;
-          } catch {
-            return false;
-          }
-        },
-      },
-    });
   };
 }

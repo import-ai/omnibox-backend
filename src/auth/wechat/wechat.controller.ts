@@ -38,6 +38,8 @@ export class WechatController extends SocialController {
     @Query('device_token') deviceToken?: string,
     @Query('invite_code') code?: string,
     @Query('invite_source') inviteSource?: string,
+    @Query('report_registration') reportRegistration?: string,
+    @Query('page_id') pageId?: string,
   ) {
     const finalSource = source || (isH5 ? 'h5' : 'web');
     return this.wechatService.authUrl(
@@ -47,6 +49,8 @@ export class WechatController extends SocialController {
       deviceToken,
       code,
       inviteSource,
+      reportRegistration === 'server',
+      pageId,
     );
   }
 

@@ -12,7 +12,7 @@ import {
 } from 'omniboxd/resources/entities/resource.entity';
 import { TagService } from 'omniboxd/tag/tag.service';
 import { EXT_TO_FILE_READER_FN } from 'omniboxd/tasks/file-reader-functions';
-import { Task } from 'omniboxd/tasks/tasks.entity';
+import { isResourceRetry, Task } from 'omniboxd/tasks/tasks.entity';
 import { TasksService } from 'omniboxd/tasks/tasks.service';
 import { UserService } from 'omniboxd/user/user.service';
 import { numberToBigintString } from 'omniboxd/utils/bigint-utils';
@@ -162,6 +162,7 @@ export class WizardTaskService {
     resourceId: string,
     input: { url: string },
     tx?: Transaction,
+    options?: { resourceRetry?: boolean },
   ) {
     const userOptions = await this.getUserOptions(userId);
     return this.tasksService.emitTask(
@@ -170,6 +171,7 @@ export class WizardTaskService {
         input,
         namespaceId,
         payload: {
+          ...(options?.resourceRetry && { resource_retry: true }),
           resource_id: resourceId,
           user: {
             options: userOptions,
@@ -231,6 +233,7 @@ export class WizardTaskService {
           resource_id:
             parentTask.payload?.resource_id || parentTask.payload?.resourceId,
           parent_task_id: parentTask.id,
+          ...(isResourceRetry(parentTask) && { resource_retry: true }),
         },
         userId: parentTask.userId,
       },
@@ -263,6 +266,7 @@ export class WizardTaskService {
     resource: Resource,
     source?: string,
     tx?: Transaction,
+    options?: { resourceRetry?: boolean },
   ) {
     const fileName = resource.attrs.original_name ?? resource.attrs.filename;
     const ext = path.extname(fileName ?? '').toLowerCase();
@@ -290,6 +294,7 @@ export class WizardTaskService {
           ...(userOptions.language ? { language: userOptions.language } : {}),
         },
         payload: {
+          ...(options?.resourceRetry && { resource_retry: true }),
           resource_id: resource.id,
           source: source || 'default',
           user: {

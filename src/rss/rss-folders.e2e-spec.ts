@@ -1,5 +1,8 @@
+import * as dns from 'node:dns/promises';
+
 import { HttpStatus } from '@nestjs/common';
 import { NamespaceResourcesService } from 'omniboxd/namespace-resources/namespace-resources.service';
+import { ResourcePermission } from 'omniboxd/permissions/resource-permission.enum';
 import {
   Resource,
   ResourceType,
@@ -10,6 +13,7 @@ import { RssPoll, RssPollStatus } from 'omniboxd/rss/entities/rss-poll.entity';
 import { SmartFolderRootScope } from 'omniboxd/smart-folders/entities/smart-folder-config.entity';
 import { TestClient } from 'test/test-client';
 import { DataSource, EntityManager, In } from 'typeorm';
+import * as undici from 'undici';
 
 const RSS_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0">
@@ -22,26 +26,35 @@ const RSS_XML = `<?xml version="1.0" encoding="UTF-8"?>
 
 const HTML_BODY = '<!doctype html><html><body>not a feed</body></html>';
 
-// Feed URLs containing 'invalid' return HTML; everything else looks like RSS.
-global.fetch = jest.fn().mockImplementation((url) => {
-  const body = String(url).includes('invalid') ? HTML_BODY : RSS_XML;
-  return Promise.resolve({
-    ok: true,
-    status: 200,
-    headers: new Headers(),
-    json: () => Promise.resolve({}),
-    text: () => Promise.resolve(body),
-  });
-}) as jest.MockedFunction<typeof fetch>;
-
 describe('RssFoldersController (e2e)', () => {
   let client: TestClient;
+  let fetchSpy: jest.SpyInstance;
+  let dnsLookupSpy: jest.SpyInstance;
+
+  const defaultFetchImpl = (url: unknown) => {
+    const body = String(url).includes('invalid') ? HTML_BODY : RSS_XML;
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      json: () => Promise.resolve({}),
+      text: () => Promise.resolve(body),
+    } as unknown as undici.Response);
+  };
 
   beforeAll(async () => {
     client = await TestClient.create();
+    dnsLookupSpy = jest
+      .spyOn(dns, 'lookup')
+      .mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as any);
+    fetchSpy = jest
+      .spyOn(undici, 'fetch')
+      .mockImplementation(defaultFetchImpl as any);
   });
 
   afterAll(async () => {
+    fetchSpy?.mockRestore();
+    dnsLookupSpy?.mockRestore();
     await client.close();
   });
 
@@ -1063,6 +1076,159 @@ describe('RssFoldersController (e2e)', () => {
       parent_id: client.namespace.root_resource_id,
       links: [{ url: 'not-a-url' }],
     }).expect(HttpStatus.BAD_REQUEST);
+  });
+
+  it.each([
+    'http://127.0.0.1:8080/rss.xml',
+    'http://localhost:8080/rss.xml',
+    'http://[::1]:8080/rss.xml',
+    'http://[::ffff:127.0.0.1]:8080/rss.xml',
+    'http://0x7f000001/rss.xml',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://100.100.100.200/latest/meta-data/',
+    'http://10.0.0.1/rss.xml',
+    'http://192.168.1.1/rss.xml',
+    'http://public.example.com@127.0.0.1/rss.xml',
+    'http://minio:9000/rss.xml',
+  ])(
+    'rejects SSRF URL %s with 422 rss_feed_invalid without DNS or fetch',
+    async (url) => {
+      dnsLookupSpy.mockClear();
+      fetchSpy.mockClear();
+
+      const response = await createFolder({
+        name: 'SSRF Blocked',
+        parent_id: client.namespace.root_resource_id,
+        links: [{ url }],
+      }).expect(HttpStatus.UNPROCESSABLE_ENTITY);
+
+      expect(response.body.code).toBe('rss_feed_invalid');
+      expect(response.body.failed).toEqual([{ index: 0, url }]);
+      expect(dnsLookupSpy).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['ftp://example.com/feed.xml', 'file:///etc/passwd'])(
+    'rejects non-HTTP(S) URL %s at DTO validation with 400 without DNS or fetch',
+    async (url) => {
+      dnsLookupSpy.mockClear();
+      fetchSpy.mockClear();
+
+      await createFolder({
+        name: 'Bad Scheme',
+        parent_id: client.namespace.root_resource_id,
+        links: [{ url }],
+      }).expect(HttpStatus.BAD_REQUEST);
+
+      expect(dnsLookupSpy).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects updating rss folder config with a loopback URL with 422 rss_feed_invalid without DNS or fetch', async () => {
+    const created = (
+      await createFolder({
+        name: 'Config SSRF Check',
+        parent_id: client.namespace.root_resource_id,
+        links: [{ url: 'https://example.com/feed' }],
+      }).expect(HttpStatus.CREATED)
+    ).body;
+
+    dnsLookupSpy.mockClear();
+    fetchSpy.mockClear();
+
+    const blockedUrl = 'http://127.0.0.1:8080/rss.xml';
+    const response = await client
+      .patch(
+        `/api/v1/namespaces/${client.namespace.id}/rss-folders/${created.resource.id}/config`,
+      )
+      .send({ links: [{ url: blockedUrl }] })
+      .expect(HttpStatus.UNPROCESSABLE_ENTITY);
+
+    expect(response.body.code).toBe('rss_feed_invalid');
+    expect(response.body.failed).toEqual([{ index: 0, url: blockedUrl }]);
+    expect(dnsLookupSpy).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('rejects a 302 redirect to loopback with 422 rss_feed_invalid', async () => {
+    fetchSpy.mockClear();
+    fetchSpy.mockResolvedValueOnce({
+      ok: false,
+      status: 302,
+      headers: new Headers({ location: 'http://127.0.0.1:8080/rss.xml' }),
+      body: { cancel: jest.fn().mockResolvedValue(undefined) },
+      text: () => Promise.resolve(''),
+    } as unknown as undici.Response);
+
+    const response = await createFolder({
+      name: 'Redirect SSRF',
+      parent_id: client.namespace.root_resource_id,
+      links: [{ url: 'https://example.com/redirect-to-loopback' }],
+    }).expect(HttpStatus.UNPROCESSABLE_ENTITY);
+
+    expect(response.body.code).toBe('rss_feed_invalid');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows a valid public IP literal feed URL', async () => {
+    const response = await createFolder({
+      name: 'Public IP Feed',
+      parent_id: client.namespace.root_resource_id,
+      links: [{ url: 'http://93.184.216.34/feed.xml' }],
+    }).expect(HttpStatus.CREATED);
+
+    expect(response.body.links[0].url).toBe('http://93.184.216.34/feed.xml');
+  });
+
+  it('rejects creating an rss folder without CAN_EDIT before any outbound fetch', async () => {
+    const viewerSignUp = (
+      await client
+        .request()
+        .post('/internal/api/v1/sign-up')
+        .send({
+          username: 'rssviewer1',
+          email: 'rssviewer1@qq.com',
+          password: 'Password123',
+        })
+        .expect(HttpStatus.CREATED)
+    ).body as { id: string; access_token: string };
+
+    const invitation = await client
+      .post(`/api/v1/namespaces/${client.namespace.id}/invitations`)
+      .send({
+        namespaceRole: 'member',
+        rootPermission: ResourcePermission.CAN_VIEW,
+      })
+      .expect(HttpStatus.CREATED);
+    await client
+      .request()
+      .post(
+        `/api/v1/namespaces/${client.namespace.id}/invitations/${invitation.body.id}/accept`,
+      )
+      .set('Authorization', `Bearer ${viewerSignUp.access_token}`)
+      .expect(HttpStatus.CREATED);
+    await client
+      .delete(
+        `/api/v1/namespaces/${client.namespace.id}/invitations/${invitation.body.id}`,
+      )
+      .expect(HttpStatus.OK);
+
+    fetchSpy.mockClear();
+    const response = await client
+      .request()
+      .post(`/api/v1/namespaces/${client.namespace.id}/rss-folders`)
+      .set('Authorization', `Bearer ${viewerSignUp.access_token}`)
+      .send({
+        name: 'Unauthorized Folder',
+        parent_id: client.namespace.root_resource_id,
+        links: [{ url: 'https://example.com/feed' }],
+      })
+      .expect(HttpStatus.FORBIDDEN);
+
+    expect(response.body.code).toBe('not_authorized');
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('rejects a missing parent_id', async () => {

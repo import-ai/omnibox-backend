@@ -254,7 +254,7 @@ describe('Task-level retry (e2e)', () => {
       },
     );
 
-    it('reports a task from another namespace as not found', async () => {
+    it('reports a task from another namespace as not found for a member of that namespace', async () => {
       viewerClient = await TestClient.create();
       const resource = await createFileResource('scoped.txt', 'text/plain');
       await resourceRepo.update(resource.id, { content: 'error' });
@@ -263,12 +263,27 @@ describe('Task-level retry (e2e)', () => {
 
       const response = await rerun(original.id, {
         namespace: viewerClient.namespace.id,
+        as: viewerClient,
       }).expect(HttpStatus.NOT_FOUND);
 
       expect(response.body.code).toBe('task_not_found');
       expect(await taskCount(resource.id)).toBe(before);
       expect(putObjectSpy).not.toHaveBeenCalled();
       expect((await getResource(resource.id)).content).toBe('error');
+    });
+
+    it('rejects a non-member trying to rerun a task in another namespace with 403', async () => {
+      if (!viewerClient) viewerClient = await TestClient.create();
+      const resource = await createFileResource('cross.txt', 'text/plain');
+      const original = await addLegacyTask(resource.id, legacyInput());
+      const before = await taskCount(resource.id);
+
+      const response = await rerun(original.id, {
+        namespace: viewerClient.namespace.id,
+      }).expect(HttpStatus.FORBIDDEN);
+
+      expect(response.body.code).toBe('not_authorized');
+      expect(await taskCount(resource.id)).toBe(before);
     });
 
     it('rejects a member with view permission even though the owner could retry', async () => {
@@ -303,6 +318,52 @@ describe('Task-level retry (e2e)', () => {
       expect(response.body.function).toBe('file_reader_text');
       expect(response.body.user_id).toBe(client.user.id);
       expect(response.body.retried_from_task_id).toBe(original.id);
+    });
+
+    it('enforces CAN_EDIT on non-file_reader tasks such as collect_url', async () => {
+      const resource = await createLinkResource(
+        'https://example.com/auth-gate',
+      );
+      const original = await addTask(resource.id, {
+        function: 'collect_url',
+        input: { url: 'https://example.com/auth-gate' },
+        status: TaskStatus.ERROR,
+        exception: { error: 'boom' },
+      });
+
+      const forbidden = await rerun(original.id, {
+        as: viewerClient,
+      }).expect(HttpStatus.FORBIDDEN);
+      expect(forbidden.body.code).toBe('not_authorized');
+
+      const allowed = await rerun(original.id, {
+        as: memberClient,
+      }).expect(HttpStatus.CREATED);
+      expect(allowed.body.function).toBe('collect_url');
+      expect(allowed.body.retried_from_task_id).toBe(original.id);
+    });
+
+    it('allows only the task creator to rerun a non-resource task', async () => {
+      const original = await taskRepo.save(
+        taskRepo.create({
+          namespaceId: namespaceId(),
+          userId: client.user.id,
+          function: 'upsert_message_index',
+          input: { message_id: 'msg-1' },
+          payload: null,
+          status: TaskStatus.ERROR,
+          endedAt: new Date(),
+        }),
+      );
+
+      const forbidden = await rerun(original.id, {
+        as: memberClient,
+      }).expect(HttpStatus.FORBIDDEN);
+      expect(forbidden.body.code).toBe('not_authorized');
+
+      const allowed = await rerun(original.id).expect(HttpStatus.CREATED);
+      expect(allowed.body.function).toBe('upsert_message_index');
+      expect(allowed.body.retried_from_task_id).toBe(original.id);
     });
   });
 

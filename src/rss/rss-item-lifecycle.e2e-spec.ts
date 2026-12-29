@@ -1,3 +1,5 @@
+import * as dns from 'node:dns/promises';
+
 import { HttpStatus, Logger } from '@nestjs/common';
 import { NamespaceUsageDto } from 'omniboxd/namespaces/dto/namespace-usage.dto';
 import { NamespacesQuotaService } from 'omniboxd/namespaces/namespaces-quota.service';
@@ -14,6 +16,7 @@ import { StorageType } from 'omniboxd/storage-usages/entities/storage-usage.enti
 import { WizardAPIService } from 'omniboxd/wizard-api/wizard-api.service';
 import { TestClient } from 'test/test-client';
 import { DataSource, QueryFailedError } from 'typeorm';
+import * as undici from 'undici';
 
 // Feeds are addressed by url, so every scenario gets its own so that the specs
 // never share poll state.
@@ -74,33 +77,37 @@ function buildRss(items: FeedItem[]): string {
 
 const fetchCounts = new Map<string, number>();
 
-const fetchMock = jest.fn().mockImplementation((url: string) => {
-  fetchCounts.set(url, (fetchCounts.get(url) ?? 0) + 1);
-  const feed = feeds.get(url);
-  if (feed === null || feed === undefined) {
-    return Promise.reject(new Error('network down'));
-  }
-  return Promise.resolve({
-    ok: true,
-    status: 200,
-    headers: new Headers(),
-    json: () => Promise.resolve({}),
-    text: () =>
-      Promise.resolve(typeof feed === 'string' ? feed : buildRss(feed)),
-  });
-});
-global.fetch = fetchMock as unknown as typeof fetch;
-
 describe('RssItem lifecycle (e2e)', () => {
   let client: TestClient;
   let otherClient: TestClient;
   let pollingService: RssPollingService;
   let dataSource: DataSource;
   let parseSpy: jest.SpyInstance;
+  let fetchSpy: jest.SpyInstance;
+  let dnsLookupSpy: jest.SpyInstance;
 
   beforeAll(async () => {
     client = await TestClient.create();
     otherClient = await TestClient.create();
+    dnsLookupSpy = jest
+      .spyOn(dns, 'lookup')
+      .mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as any);
+    fetchSpy = jest.spyOn(undici, 'fetch').mockImplementation((rawUrl: any) => {
+      const url = String(rawUrl);
+      fetchCounts.set(url, (fetchCounts.get(url) ?? 0) + 1);
+      const feed = feeds.get(url);
+      if (feed === null || feed === undefined) {
+        return Promise.reject(new Error('network down'));
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: () => Promise.resolve({}),
+        text: () =>
+          Promise.resolve(typeof feed === 'string' ? feed : buildRss(feed)),
+      } as unknown as undici.Response);
+    });
     pollingService = client.app.get(RssPollingService);
     dataSource = client.app.get(DataSource);
     parseSpy = jest
@@ -132,6 +139,8 @@ describe('RssItem lifecycle (e2e)', () => {
   });
 
   afterAll(async () => {
+    fetchSpy?.mockRestore();
+    dnsLookupSpy?.mockRestore();
     await client.close();
     await otherClient.close();
   });

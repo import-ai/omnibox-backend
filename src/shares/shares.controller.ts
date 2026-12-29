@@ -25,10 +25,15 @@ export class ResourceSharesController {
 
   @Get()
   async getShareInfo(
+    @UserId() userId: string,
     @Param('namespaceId') namespaceId: string,
     @Param('resourceId') resourceId: string,
   ) {
-    return await this.sharesService.getShareInfo(namespaceId, resourceId);
+    return await this.sharesService.getShareInfo(
+      userId,
+      namespaceId,
+      resourceId,
+    );
   }
 
   @Patch()

@@ -720,6 +720,17 @@ export class PermissionsService {
     return count > 0;
   }
 
+  async getMemberRole(
+    namespaceId: string,
+    userId: string,
+  ): Promise<NamespaceRole | null> {
+    const member = await this.namespaceMembersRepository.findOne({
+      where: { namespaceId, userId, deletedAt: IsNull() },
+      select: ['role'],
+    });
+    return member?.role ?? null;
+  }
+
   /**
    * Check if a group exists in the namespace
    */

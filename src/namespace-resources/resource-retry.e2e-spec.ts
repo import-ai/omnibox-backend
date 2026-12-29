@@ -206,6 +206,7 @@ describe('Resource task retry (e2e)', () => {
       content: '当前 PDF 的页数为 12页，当前剩余额度为：3页',
     });
 
+    const beforeRetry = await getResource(resource.id);
     const response = await retry(resource.id).expect(HttpStatus.CREATED);
 
     expect(response.body).toHaveLength(1);
@@ -216,7 +217,9 @@ describe('Resource task retry (e2e)', () => {
     expect(rerun.input).toEqual(task.input);
     expect(rerun.attrs.resource_id).toBe(resource.id);
     expect(rerun.retried_from_task_id).toBe(task.id);
-    expect((await getResource(resource.id)).content).toBe('');
+    const afterRetry = await getResource(resource.id);
+    expect(afterRetry.updatedAt).toEqual(beforeRetry.updatedAt);
+    expect(afterRetry.content).toBe('');
   });
 
   it('re-emits every failed task of the resource in one call', async () => {

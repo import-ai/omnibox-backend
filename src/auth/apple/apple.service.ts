@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import * as appleSignin from 'apple-signin-auth';
 import { nanoid } from 'nanoid';
 import { I18nService } from 'nestjs-i18n';
+import type { WebSocialLoginResponseDto } from 'omniboxd/auth/dto/web-social-login-response.dto';
 import { SocialService } from 'omniboxd/auth/social.service';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { NamespacesService } from 'omniboxd/namespaces/namespaces.service';
@@ -78,7 +79,7 @@ export class AppleService {
     user: AppleUserData | undefined,
     userId: string | undefined,
     lang?: string,
-  ): Promise<any> {
+  ): Promise<WebSocialLoginResponseDto> {
     const stateInfo = await this.socialService.getState(state);
     if (!stateInfo) {
       const message = this.i18n.t('auth.errors.invalidStateIdentifier');
@@ -130,6 +131,7 @@ export class AppleService {
           );
         }
         const returnValue = {
+          is_new_user: false,
           isBinding: true,
           id: appleUser.id,
           access_token: this.jwtService.sign({
@@ -159,6 +161,7 @@ export class AppleService {
       });
 
       const returnValue = {
+        is_new_user: false,
         isBinding: true,
         id: existingUser.id,
         access_token: this.jwtService.sign({
@@ -174,6 +177,7 @@ export class AppleService {
     const existingUser = await this.userService.findByLoginId(appleUserId);
     if (existingUser) {
       const returnValue = {
+        is_new_user: false,
         id: existingUser.id,
         access_token: this.jwtService.sign({
           sub: existingUser.id,
@@ -205,6 +209,7 @@ export class AppleService {
         });
 
         const returnValue = {
+          is_new_user: false,
           id: existingUser.id,
           access_token: this.jwtService.sign({
             sub: existingUser.id,
@@ -270,6 +275,7 @@ export class AppleService {
       });
 
       const returnValue = {
+        is_new_user: true,
         id: appleUser.id,
         access_token: this.jwtService.sign({
           sub: appleUser.id,

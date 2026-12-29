@@ -51,28 +51,11 @@ function build() {
     { t: (key: string) => key } as never,
     socialService as never,
   );
-  return { service, manager, userService };
+  return { service, manager, userService, socialService };
 }
 
 describe('AppleService new-user registration namespace', () => {
   afterEach(() => jest.restoreAllMocks());
-
-  it('records the personal namespace on a web sign-up', async () => {
-    const { service, manager } = build();
-    jest.mocked(appleSignin.verifyIdToken).mockResolvedValue({
-      sub: 'apple-sub',
-      email: 'alice@example.com',
-      email_verified: 'true',
-    } as never);
-
-    await expect(
-      service.handleCallback('id-token', 'state-1', undefined, '', 'zh'),
-    ).resolves.toMatchObject({ id: 'user-1' });
-
-    expect(manager.update).toHaveBeenCalledWith(expect.anything(), 'user-1', {
-      registrationNamespaceId: 'ns-1',
-    });
-  });
 
   it('records the personal namespace on a mobile sign-up', async () => {
     const { service, manager } = build();
@@ -91,29 +74,79 @@ describe('AppleService new-user registration namespace', () => {
         undefined,
         'zh',
       ),
-    ).resolves.toMatchObject({ id: 'user-1' });
+    ).resolves.toMatchObject({ id: 'user-1', is_new_user: true });
 
     expect(manager.update).toHaveBeenCalledWith(expect.anything(), 'user-1', {
       registrationNamespaceId: 'ns-1',
     });
   });
 
-  it('does not record a namespace for an existing web user', async () => {
-    const { service, manager, userService } = build();
+  function webCallback() {
+    const { service, manager, userService, socialService } = build();
     jest.mocked(appleSignin.verifyIdToken).mockResolvedValue({
       sub: 'apple-sub',
       email: 'alice@example.com',
       email_verified: 'true',
     } as never);
-    userService.findByLoginId.mockResolvedValue({
-      id: 'user-old',
-      username: 'old',
-      email: 'old@example.com',
+    const callback = (userId = '') =>
+      service.handleCallback('id-token', 'state-1', undefined, userId, 'zh');
+    return { callback, manager, userService, socialService };
+  }
+
+  it('marks only the first web sign-up as new and caches the same result', async () => {
+    const { callback, manager, userService, socialService } = webCallback();
+    const result = await callback();
+    expect(result).toMatchObject({
+      id: 'user-1',
+      access_token: 'jwt-1',
+      is_new_user: true,
+    });
+    expect(socialService.updateState).toHaveBeenCalledWith(
+      'state-1',
+      expect.objectContaining({ userInfo: result }),
+    );
+    expect(manager.update).toHaveBeenCalledWith(expect.anything(), 'user-1', {
+      registrationNamespaceId: 'ns-1',
     });
 
-    await expect(
-      service.handleCallback('id-token', 'state-1', undefined, '', 'zh'),
-    ).resolves.toMatchObject({ id: 'user-old' });
-    expect(manager.update).not.toHaveBeenCalled();
+    userService.findByLoginId.mockResolvedValue({
+      id: 'user-1',
+      username: 'alice',
+    });
+    await expect(callback()).resolves.toMatchObject({
+      id: 'user-1',
+      is_new_user: false,
+    });
+    expect(userService.createUserBinding).toHaveBeenCalledTimes(1);
+    expect(manager.update).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ['existing login', false, true],
+    ['email match', false, false],
+    ['first binding', true, false],
+    ['repeated binding', true, true],
+  ] as const)(
+    'does not count %s as a web sign-up',
+    async (_scenario, binding, bound) => {
+      const { callback, manager, userService, socialService } = webCallback();
+      const existing = { id: 'user-old', username: 'old' };
+      if (bound) userService.findByLoginId.mockResolvedValue(existing);
+      if (!binding && !bound)
+        userService.findByEmail.mockResolvedValue(existing);
+      userService.bindingExistUser.mockResolvedValue(existing);
+      const result = await callback(binding ? existing.id : '');
+      expect(result).toMatchObject({
+        id: existing.id,
+        is_new_user: false,
+        ...(binding ? { isBinding: true } : {}),
+      });
+      expect(socialService.updateState).toHaveBeenCalledWith(
+        'state-1',
+        expect.objectContaining({ userInfo: result }),
+      );
+      expect(userService.createUserBinding).not.toHaveBeenCalled();
+      expect(manager.update).not.toHaveBeenCalled();
+    },
+  );
 });

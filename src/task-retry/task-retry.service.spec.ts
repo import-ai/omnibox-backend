@@ -1,5 +1,6 @@
 import { I18nService } from 'nestjs-i18n';
 import { FilesService } from 'omniboxd/files/files.service';
+import { TaskAccessService } from 'omniboxd/namespace-tasks/task-access.service';
 import { PermissionsService } from 'omniboxd/permissions/permissions.service';
 import { ResourcePermission } from 'omniboxd/permissions/resource-permission.enum';
 import {
@@ -15,6 +16,7 @@ import { TasksService } from 'omniboxd/tasks/tasks.service';
 describe('TaskRetryService', () => {
   let service: TaskRetryService;
   let tasksService: { getInNamespace: jest.Mock; applyRerun: jest.Mock };
+  let taskAccessService: { getAuthorizedTask: jest.Mock };
   let permissionsService: { userHasPermissionOrFail: jest.Mock };
   let resourcesService: { getResource: jest.Mock };
   let filesService: { getFile: jest.Mock };
@@ -72,12 +74,16 @@ describe('TaskRetryService', () => {
       getInNamespace: jest.fn(),
       applyRerun: jest.fn(),
     };
+    taskAccessService = {
+      getAuthorizedTask: jest.fn(),
+    };
     permissionsService = { userHasPermissionOrFail: jest.fn() };
     resourcesService = { getResource: jest.fn() };
     filesService = { getFile: jest.fn() };
 
     service = new TaskRetryService(
       tasksService as unknown as TasksService,
+      taskAccessService as unknown as TaskAccessService,
       permissionsService as unknown as PermissionsService,
       resourcesService as unknown as ResourcesService,
       filesService as unknown as FilesService,
@@ -92,18 +98,20 @@ describe('TaskRetryService', () => {
   });
 
   describe('rerunOne', () => {
-    it('binds the task to the requested namespace and applies the prepared plan', async () => {
+    it('authorizes and binds the task to the requested namespace and applies the prepared plan', async () => {
       const original = task({ function: 'extract_tags', input: { text: 'x' } });
       const dto = { id: 'task-2' } as TaskDto;
-      tasksService.getInNamespace.mockResolvedValue(original);
+      taskAccessService.getAuthorizedTask.mockResolvedValue(original);
       tasksService.applyRerun.mockResolvedValue(dto);
 
       const result = await service.rerunOne('ns-1', 'user-1', 'task-1');
 
       expect(result).toBe(dto);
-      expect(tasksService.getInNamespace).toHaveBeenCalledWith(
+      expect(taskAccessService.getAuthorizedTask).toHaveBeenCalledWith(
         'ns-1',
+        'user-1',
         'task-1',
+        ResourcePermission.CAN_EDIT,
       );
       expect(tasksService.applyRerun).toHaveBeenCalledWith({
         original,
@@ -112,8 +120,8 @@ describe('TaskRetryService', () => {
       });
     });
 
-    it('propagates a namespace mismatch without writing', async () => {
-      tasksService.getInNamespace.mockRejectedValue(
+    it('propagates a namespace mismatch or authorization failure without writing', async () => {
+      taskAccessService.getAuthorizedTask.mockRejectedValue(
         new Error('task not found'),
       );
 

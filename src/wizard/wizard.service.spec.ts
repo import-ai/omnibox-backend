@@ -237,9 +237,8 @@ describe('WizardService', () => {
         'namespace-id',
         'user-id',
         'resource-id',
-        expect.objectContaining({ content: message, name: '❌ doc.pdf' }),
+        expect.objectContaining({ content: message, name: undefined }),
         expect.objectContaining({
-          autoRenameOnConflict: true,
           skipAttribution: true,
         }),
       );

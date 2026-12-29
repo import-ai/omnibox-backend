@@ -3,6 +3,7 @@ import { I18nService } from 'nestjs-i18n';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { File } from 'omniboxd/files/entities/file.entity';
 import { FilesService } from 'omniboxd/files/files.service';
+import { TaskAccessService } from 'omniboxd/namespace-tasks/task-access.service';
 import { PermissionsService } from 'omniboxd/permissions/permissions.service';
 import { ResourcePermission } from 'omniboxd/permissions/resource-permission.enum';
 import { Resource } from 'omniboxd/resources/entities/resource.entity';
@@ -39,6 +40,7 @@ export interface TaskRetryContext {
 export class TaskRetryService {
   constructor(
     private readonly tasksService: TasksService,
+    private readonly taskAccessService: TaskAccessService,
     private readonly permissionsService: PermissionsService,
     private readonly resourcesService: ResourcesService,
     private readonly filesService: FilesService,
@@ -46,15 +48,20 @@ export class TaskRetryService {
   ) {}
 
   /**
-   * Task-level retry: bind the task to the requested namespace first, then
-   * prepare and execute it as a single-task batch.
+   * Task-level retry: authorize the caller and bind the task to the requested
+   * namespace first, then prepare and execute it as a single-task batch.
    */
   async rerunOne(
     namespaceId: string,
     userId: string,
     taskId: string,
   ): Promise<TaskDto> {
-    const task = await this.tasksService.getInNamespace(namespaceId, taskId);
+    const task = await this.taskAccessService.getAuthorizedTask(
+      namespaceId,
+      userId,
+      taskId,
+      ResourcePermission.CAN_EDIT,
+    );
     const plan = await this.prepare(task, { namespaceId, userId });
     return await this.tasksService.applyRerun(plan);
   }

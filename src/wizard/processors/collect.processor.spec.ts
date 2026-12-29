@@ -182,6 +182,55 @@ describe('CollectProcessor', () => {
       });
     });
 
+    it.each([
+      {
+        retriedFromTaskId: 'prior',
+        inherited: false,
+        failed: true,
+        preserve: true,
+      },
+      {
+        retriedFromTaskId: 'prior',
+        inherited: false,
+        failed: false,
+        preserve: true,
+      },
+      {
+        retriedFromTaskId: null,
+        inherited: true,
+        failed: false,
+        preserve: true,
+      },
+      {
+        retriedFromTaskId: null,
+        inherited: false,
+        failed: false,
+        preserve: false,
+      },
+    ])(
+      'handles retry order on delivery: %j',
+      async ({ retriedFromTaskId, inherited, failed, preserve }) => {
+        resourcesService.getResourceOrFail.mockResolvedValue(
+          mockResource as Resource,
+        );
+        const task = createMockTask({
+          retriedFromTaskId,
+          payload: {
+            resource_id: 'test-resource-id',
+            resource_retry: inherited,
+          },
+          exception: failed ? { error: 'Failed' } : null,
+          output: failed ? null : { markdown: 'Parsed body' },
+        });
+        await processor.process(task);
+        expect(namespaceResourcesService.update.mock.calls[0][4]).toMatchObject(
+          {
+            preserveUpdatedAt: preserve,
+          },
+        );
+      },
+    );
+
     describe('exception handling', () => {
       it('should update resource with error content when task has exception', async () => {
         const task = createMockTask({
@@ -196,25 +245,20 @@ describe('CollectProcessor', () => {
 
         const result = await processor.process(task);
 
-        expect(resourcesService.getResourceOrFail).toHaveBeenCalledWith(
-          'test-namespace',
-          'test-resource-id',
-        );
+        expect(resourcesService.getResourceOrFail).not.toHaveBeenCalled();
         expect(namespaceResourcesService.update).toHaveBeenCalledWith(
           'test-namespace',
           'test-user',
           'test-resource-id',
           {
             namespaceId: 'test-namespace',
-            name: '❌ Test Resource',
-            content: 'error',
+            content: 'task.errors.parseFailed',
             attrs: undefined,
             tag_ids: undefined,
             parentId: undefined,
             resourceType: undefined,
           },
           expect.objectContaining({
-            autoRenameOnConflict: true,
             skipAttribution: true,
           }),
         );
@@ -246,19 +290,14 @@ describe('CollectProcessor', () => {
           'test-resource-id',
           expect.objectContaining({
             namespaceId: 'test-namespace',
-            name: '❌ Test Resource',
             content: message,
           }),
           expect.objectContaining({
-            autoRenameOnConflict: true,
             skipAttribution: true,
           }),
         );
         expect(result).toEqual({});
-        expect(resourcesService.getResourceOrFail).toHaveBeenCalledWith(
-          'test-namespace',
-          'test-resource-id',
-        );
+        expect(resourcesService.getResourceOrFail).not.toHaveBeenCalled();
       });
 
       it('should update resource with ASR no valid fragment message when audio has no speech', async () => {
@@ -286,19 +325,14 @@ describe('CollectProcessor', () => {
           'test-resource-id',
           expect.objectContaining({
             namespaceId: 'test-namespace',
-            name: '❌ Test Resource',
             content: message,
           }),
           expect.objectContaining({
-            autoRenameOnConflict: true,
             skipAttribution: true,
           }),
         );
         expect(result).toEqual({});
-        expect(resourcesService.getResourceOrFail).toHaveBeenCalledWith(
-          'test-namespace',
-          'test-resource-id',
-        );
+        expect(resourcesService.getResourceOrFail).not.toHaveBeenCalled();
       });
 
       it('should not double-prefix resource name when it already has a failed prefix', async () => {
@@ -319,11 +353,8 @@ describe('CollectProcessor', () => {
           'test-namespace',
           'test-user',
           'test-resource-id',
+          expect.not.objectContaining({ name: expect.any(String) }),
           expect.objectContaining({
-            name: '❌ Test Resource',
-          }),
-          expect.objectContaining({
-            autoRenameOnConflict: true,
             skipAttribution: true,
           }),
         );

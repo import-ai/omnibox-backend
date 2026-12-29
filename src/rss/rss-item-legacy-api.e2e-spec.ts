@@ -1,5 +1,7 @@
 import 'reflect-metadata';
 
+import * as dns from 'node:dns/promises';
+
 import { NamespaceUsageDto } from 'omniboxd/namespaces/dto/namespace-usage.dto';
 import { NamespacesQuotaService } from 'omniboxd/namespaces/namespaces-quota.service';
 import { Resource } from 'omniboxd/resources/entities/resource.entity';
@@ -8,6 +10,7 @@ import { RssPollingService } from 'omniboxd/rss/rss-polling.service';
 import { WizardAPIService } from 'omniboxd/wizard-api/wizard-api.service';
 import { TestClient } from 'test/test-client';
 import { DataSource } from 'typeorm';
+import * as undici from 'undici';
 
 // The pre-2205 rss item endpoints, kept for clients that still call them while
 // the web reads items through the generic resource routes. The contract under
@@ -77,21 +80,6 @@ function buildRss(items: FeedItem[]): string {
 </rss>`;
 }
 
-const fetchMock = jest.fn().mockImplementation((url: string) => {
-  const feed = feeds.get(url);
-  if (!feed) {
-    return Promise.reject(new Error('no such feed'));
-  }
-  return Promise.resolve({
-    ok: true,
-    status: 200,
-    headers: new Headers(),
-    json: () => Promise.resolve({}),
-    text: () => Promise.resolve(buildRss(feed)),
-  });
-});
-global.fetch = fetchMock as unknown as typeof fetch;
-
 // Deliberately out of publish order, so a listing that returned insertion order
 // would fail the ordering assertions below.
 const MAIN_ITEMS: FeedItem[] = [
@@ -145,10 +133,28 @@ describe('RssItem legacy api (e2e)', () => {
   let unparsedFolderId: string;
   let goneFolderId: string;
   let shareId: string;
+  let fetchSpy: jest.SpyInstance;
+  let dnsLookupSpy: jest.SpyInstance;
 
   beforeAll(async () => {
     client = await TestClient.create();
     otherClient = await TestClient.create();
+    dnsLookupSpy = jest
+      .spyOn(dns, 'lookup')
+      .mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as any);
+    fetchSpy = jest.spyOn(undici, 'fetch').mockImplementation((url: any) => {
+      const feed = feeds.get(String(url));
+      if (!feed) {
+        return Promise.reject(new Error('no such feed'));
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: () => Promise.resolve({}),
+        text: () => Promise.resolve(buildRss(feed)),
+      } as unknown as undici.Response);
+    });
     dataSource = client.app.get(DataSource);
     jest
       .spyOn(client.app.get(WizardAPIService), 'parseRssItem')
@@ -256,6 +262,8 @@ describe('RssItem legacy api (e2e)', () => {
   });
 
   afterAll(async () => {
+    fetchSpy?.mockRestore();
+    dnsLookupSpy?.mockRestore();
     await client.close();
     await otherClient.close();
   });

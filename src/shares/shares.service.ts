@@ -4,6 +4,8 @@ import * as bcrypt from 'bcrypt';
 import { I18nService } from 'nestjs-i18n';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { NamespacesService } from 'omniboxd/namespaces/namespaces.service';
+import { PermissionsService } from 'omniboxd/permissions/permissions.service';
+import { ResourcePermission } from 'omniboxd/permissions/resource-permission.enum';
 import { ResourceType } from 'omniboxd/resources/entities/resource.entity';
 import {
   getDefaultSortOrder,
@@ -28,6 +30,7 @@ export class SharesService {
     private readonly resourcesService: ResourcesService,
     private readonly smartFoldersService: SmartFoldersService,
     private readonly namespacesService: NamespacesService,
+    private readonly permissionsService: PermissionsService,
     private readonly userService: UserService,
     private readonly i18n: I18nService,
   ) {}
@@ -180,9 +183,16 @@ export class SharesService {
   }
 
   async getShareInfo(
+    userId: string,
     namespaceId: string,
     resourceId: string,
   ): Promise<ShareInfoDto> {
+    await this.permissionsService.userHasPermissionOrFail(
+      namespaceId,
+      resourceId,
+      userId,
+      ResourcePermission.FULL_ACCESS,
+    );
     const share = await this.shareRepo.findOne({
       where: {
         namespaceId,
@@ -227,6 +237,12 @@ export class SharesService {
     resourceId: string,
     req: UpdateShareInfoReqDto,
   ): Promise<ShareInfoDto> {
+    await this.permissionsService.userHasPermissionOrFail(
+      namespaceId,
+      resourceId,
+      userId,
+      ResourcePermission.FULL_ACCESS,
+    );
     let share = await this.shareRepo.findOne({
       where: {
         namespaceId,

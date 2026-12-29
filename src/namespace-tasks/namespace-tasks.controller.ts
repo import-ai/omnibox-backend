@@ -1,4 +1,5 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
+import { UserId } from 'omniboxd/decorators/user-id.decorator';
 
 import { NamespaceTasksService } from './namespace-tasks.service';
 
@@ -8,6 +9,7 @@ export class NamespaceTasksController {
 
   @Get()
   async listTasks(
+    @UserId() currentUserId: string,
     @Param('namespaceId') namespaceId: string,
     @Query('offset') offset: number = 0,
     @Query('limit') limit: number = 10,
@@ -15,6 +17,7 @@ export class NamespaceTasksController {
   ) {
     return await this.namespaceTasksService.list(
       namespaceId,
+      currentUserId,
       offset,
       limit,
       userId,

@@ -1,5 +1,6 @@
 {
   "errors": {
+    "parseFailed": "解析失败，请重试",
     "taskNotFound": "任务 {id} 未找到",
     "taskAlreadyCanceled": "任务已被取消",
     "cannotCancelFinished": "无法取消已完成的任务",

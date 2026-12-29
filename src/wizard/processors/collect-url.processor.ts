@@ -4,9 +4,8 @@ import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { UpdateResourceDto } from 'omniboxd/namespace-resources/dto/update-resource.dto';
 import { NamespaceResourcesService } from 'omniboxd/namespace-resources/namespace-resources.service';
 import { ResourcesService } from 'omniboxd/resources/resources.service';
-import { Task } from 'omniboxd/tasks/tasks.entity';
+import { isResourceRetry, Task } from 'omniboxd/tasks/tasks.entity';
 import { isEmpty } from 'omniboxd/utils/is-empty';
-import { prefixFailedResourceName } from 'omniboxd/wizard/processors/failed-resource-name';
 import { Processor } from 'omniboxd/wizard/processors/processor.abstract';
 
 export class CollectUrlProcessor extends Processor {
@@ -30,24 +29,6 @@ export class CollectUrlProcessor extends Processor {
     }
 
     if (task.exception && !isEmpty(task.exception)) {
-      const resource = await this.resourcesService.getResourceOrFail(
-        task.namespaceId,
-        resourceId,
-      );
-      await this.namespaceResourcesService.update(
-        task.namespaceId,
-        task.userId,
-        resourceId,
-        Object.assign(new UpdateResourceDto(), {
-          namespaceId: task.namespaceId,
-          name: prefixFailedResourceName(resource.name),
-        }),
-        {
-          // The error content renames the resource and may collide.
-          autoRenameOnConflict: true,
-          skipAttribution: true,
-        },
-      );
       return {};
     } else if (task.output && task.output.title) {
       // Process title from the scraped URL output
@@ -67,6 +48,7 @@ export class CollectUrlProcessor extends Processor {
             // Scraped titles may collide with an existing resource.
             autoRenameOnConflict: true,
             skipAttribution: true,
+            preserveUpdatedAt: isResourceRetry(task),
           },
         );
 

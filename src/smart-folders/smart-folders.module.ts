@@ -23,10 +23,12 @@ import { SmartFoldersQuotaService } from 'omniboxd/smart-folders/smart-folders-q
 import { SmartFoldersRuleService } from 'omniboxd/smart-folders/smart-folders-rule.service';
 import { SmartFoldersScopeService } from 'omniboxd/smart-folders/smart-folders-scope.service';
 import { TagModule } from 'omniboxd/tag/tag.module';
+import { TasksModule } from 'omniboxd/tasks/tasks.module';
 
 @Global()
 @Module({
   imports: [
+    TasksModule,
     TypeOrmModule.forFeature([
       SmartFolderConfig,
       Resource,

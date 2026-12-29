@@ -45,6 +45,7 @@ describe('Pasted document images (e2e)', () => {
     await member
       .post(route + '/' + invitation.body.id + '/accept')
       .expect(HttpStatus.CREATED);
+    await team.delete(route + '/' + invitation.body.id).expect(HttpStatus.OK);
   };
   const request = (operationId: string) => ({
     operation_id: operationId,

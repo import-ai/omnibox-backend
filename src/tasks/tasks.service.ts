@@ -345,19 +345,13 @@ export class TasksService {
     return task;
   }
 
-  async delete(id: string) {
-    const task = await this.taskRepository.findOne({
-      where: { id },
-    });
-    if (!task) {
-      const message = this.i18n.t('task.errors.taskNotFound', { args: { id } });
-      throw new AppException(message, 'TASK_NOT_FOUND', HttpStatus.NOT_FOUND);
-    }
+  async delete(namespaceId: string, id: string) {
+    const task = await this.getInNamespace(namespaceId, id);
     await this.taskRepository.softRemove(task);
   }
 
-  async cancelTaskOrFail(id: string): Promise<TaskDto> {
-    const task = await this.get(id);
+  async cancelTaskOrFail(namespaceId: string, id: string): Promise<TaskDto> {
+    const task = await this.getInNamespace(namespaceId, id);
 
     if (task.canceledAt) {
       const message = this.i18n.t('task.errors.taskAlreadyCanceled');

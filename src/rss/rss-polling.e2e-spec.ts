@@ -1,3 +1,5 @@
+import * as dns from 'node:dns/promises';
+
 import {
   Resource,
   ResourceType,
@@ -9,6 +11,7 @@ import { RssPollingService } from 'omniboxd/rss/rss-polling.service';
 import { WizardAPIService } from 'omniboxd/wizard-api/wizard-api.service';
 import { TestClient } from 'test/test-client';
 import { DataSource } from 'typeorm';
+import * as undici from 'undici';
 
 const FEED_URL = 'https://example.com/poll-feed';
 
@@ -57,22 +60,13 @@ function buildRss(items: FeedItem[]): string {
 </rss>`;
 }
 
-const fetchMock = jest.fn().mockImplementation(() => {
-  return Promise.resolve({
-    ok: true,
-    status: 200,
-    headers: new Headers(),
-    json: () => Promise.resolve({}),
-    text: () => Promise.resolve(buildRss(feedItems)),
-  });
-});
-global.fetch = fetchMock as unknown as typeof fetch;
-
 describe('RssPolling (e2e)', () => {
   let client: TestClient;
   let pollingService: RssPollingService;
   let dataSource: DataSource;
   let folderResourceId: string;
+  let fetchMock: jest.SpyInstance;
+  let dnsLookupSpy: jest.SpyInstance;
   // Stub the synchronous wizard parse call; echo the article url (or a marker
   // when only content is sent) back as markdown so tests can assert what was
   // parsed and how.
@@ -80,6 +74,18 @@ describe('RssPolling (e2e)', () => {
 
   beforeAll(async () => {
     client = await TestClient.create();
+    dnsLookupSpy = jest
+      .spyOn(dns, 'lookup')
+      .mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as any);
+    fetchMock = jest.spyOn(undici, 'fetch').mockImplementation(() => {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: () => Promise.resolve({}),
+        text: () => Promise.resolve(buildRss(feedItems)),
+      } as unknown as undici.Response);
+    });
     pollingService = client.app.get(RssPollingService);
     dataSource = client.app.get(DataSource);
     parseRssItemSpy = jest
@@ -115,6 +121,8 @@ describe('RssPolling (e2e)', () => {
   });
 
   afterAll(async () => {
+    fetchMock?.mockRestore();
+    dnsLookupSpy?.mockRestore();
     await client.close();
   });
 
@@ -1076,5 +1084,19 @@ describe('RssPolling (e2e)', () => {
         where: { url: FEED_URL, guid: 'guid-recovered' },
       }),
     ).toBe(1);
+  });
+
+  it('blocks polling and marks the poll failed when DNS rebinds to a private IP', async () => {
+    await pollRepo().delete({ url: FEED_URL });
+    fetchMock.mockClear();
+    dnsLookupSpy.mockResolvedValueOnce([
+      { address: '127.0.0.1', family: 4 },
+    ] as any);
+
+    expect(await pollingService.pollUrl(FEED_URL)).toBe('failed');
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const [poll] = await pollRepo().find({ where: { url: FEED_URL } });
+    expect(poll.status).toBe(RssPollStatus.FAILED);
   });
 });

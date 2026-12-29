@@ -1,6 +1,9 @@
+import * as dns from 'node:dns/promises';
+
 import { RssPollingService } from 'omniboxd/rss/rss-polling.service';
 import { WizardAPIService } from 'omniboxd/wizard-api/wizard-api.service';
 import { TestClient } from 'test/test-client';
+import * as undici from 'undici';
 
 const FEED_URL = 'https://example.com/shared-rss-feed';
 
@@ -40,16 +43,6 @@ function buildRss(items: FeedItem[]): string {
 </rss>`;
 }
 
-global.fetch = jest.fn().mockImplementation(() => {
-  return Promise.resolve({
-    ok: true,
-    status: 200,
-    headers: new Headers(),
-    json: () => Promise.resolve({}),
-    text: () => Promise.resolve(buildRss(feedItems)),
-  });
-}) as jest.MockedFunction<typeof fetch>;
-
 // Rss items are ordinary resources, so they are shared through the generic
 // shared-resource endpoints rather than an rss-specific read path.
 describe('SharedResources (e2e)', () => {
@@ -57,9 +50,23 @@ describe('SharedResources (e2e)', () => {
   let folderResourceId: string;
   let docResourceId: string;
   let shareId: string;
+  let fetchSpy: jest.SpyInstance;
+  let dnsLookupSpy: jest.SpyInstance;
 
   beforeAll(async () => {
     client = await TestClient.create();
+    dnsLookupSpy = jest
+      .spyOn(dns, 'lookup')
+      .mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as any);
+    fetchSpy = jest.spyOn(undici, 'fetch').mockImplementation(() => {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: () => Promise.resolve({}),
+        text: () => Promise.resolve(buildRss(feedItems)),
+      } as unknown as undici.Response);
+    });
 
     // Echo the article url back as markdown so each item has content to assert.
     jest
@@ -122,6 +129,8 @@ describe('SharedResources (e2e)', () => {
   });
 
   afterAll(async () => {
+    fetchSpy?.mockRestore();
+    dnsLookupSpy?.mockRestore();
     await client.close();
   });
 

@@ -14,7 +14,7 @@ import { ResourcesService } from 'omniboxd/resources/resources.service';
 import { S3Service } from 'omniboxd/s3/s3.service';
 import { TagService } from 'omniboxd/tag/tag.service';
 import { InternalTaskDto } from 'omniboxd/tasks/dto/task.dto';
-import { Task, TaskStatus } from 'omniboxd/tasks/tasks.entity';
+import { isResourceRetry, Task, TaskStatus } from 'omniboxd/tasks/tasks.entity';
 import { PARSE_FUNCTIONS, TasksService } from 'omniboxd/tasks/tasks.service';
 import { WizardTaskService } from 'omniboxd/tasks/wizard-task.service';
 import { numberToBigintString } from 'omniboxd/utils/bigint-utils';
@@ -583,6 +583,7 @@ export class WizardService {
             payload: {
               ...nextTask.payload,
               parent_task_id: parentTask.id,
+              ...(isResourceRetry(parentTask) && { resource_retry: true }),
               ...(PARSE_FUNCTIONS.has(nextTask.function) &&
               parentTask.payload?.behavior_context
                 ? { behavior_context: parentTask.payload.behavior_context }

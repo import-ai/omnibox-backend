@@ -73,3 +73,8 @@ export class Task extends Base {
   @Column('uuid', { nullable: true, default: null })
   retriedFromTaskId: string | null;
 }
+
+// Blank retries and follow-up tasks have no superseded task of their own.
+export function isResourceRetry(task: Task): boolean {
+  return !!task.retriedFromTaskId || task.payload?.resource_retry === true;
+}

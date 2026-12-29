@@ -37,6 +37,7 @@ import {
   UpdateManualSortRequestDto,
 } from './dto/manual-resource-sort.dto';
 import { ResourceSummaryDto } from './dto/resource-summary.dto';
+import { RetryResourceReqDto } from './dto/retry-resource.dto';
 import { TrashListResponseDto } from './dto/trash-list-response.dto';
 
 @Controller('api/v1/namespaces/:namespaceId/resources')
@@ -124,7 +125,15 @@ export class NamespaceResourcesController {
     @UserId() userId: string,
     @Param('namespaceId') namespaceId: string,
     @Param('resourceId') resourceId: string,
+    @Body() body?: RetryResourceReqDto,
   ) {
+    if (body?.preCheck)
+      return this.resourceRetryService.retry(
+        namespaceId,
+        userId,
+        resourceId,
+        true,
+      );
     return await this.resourceRetryService.retry(
       namespaceId,
       userId,

@@ -7,6 +7,7 @@ import { createHash, timingSafeEqual } from 'crypto';
 import { I18nService } from 'nestjs-i18n';
 import {
   H5Invite,
+  H5RegistrationPage,
   WechatCheckResponseDto,
 } from 'omniboxd/auth/dto/wechat-login.dto';
 import { SocialService } from 'omniboxd/auth/social.service';
@@ -15,7 +16,7 @@ import { NamespacesService } from 'omniboxd/namespaces/namespaces.service';
 import { CreateUserBindingDto } from 'omniboxd/user/dto/create-user-binding.dto';
 import { User } from 'omniboxd/user/entities/user.entity';
 import { UserService } from 'omniboxd/user/user.service';
-import { transaction } from 'omniboxd/utils/transaction-utils';
+import { Transaction, transaction } from 'omniboxd/utils/transaction-utils';
 import { DataSource } from 'typeorm';
 
 export interface WechatUserInfo {
@@ -179,7 +180,13 @@ export class WechatService {
   }
 
   onH5Signup?: (id: string, invite: H5Invite) => Promise<H5Invite['result']>;
-  onH5Registration?: (id: string) => boolean;
+  // Return true only after recording the event in the signup transaction.
+  // Isolate optional writes with a savepoint and defer delivery until commit.
+  onH5Registration?: (
+    tx: Transaction,
+    id: string,
+    pageId?: H5RegistrationPage,
+  ) => Promise<boolean>;
 
   async authUrl(
     source: 'h5' | 'web' = 'web',
@@ -189,6 +196,7 @@ export class WechatService {
     code?: string,
     inviteSource?: string,
     reportRegistration = false,
+    pageId?: string,
   ): Promise<string> {
     const state = await this.socialService.generateState(
       'weixin',
@@ -203,6 +211,9 @@ export class WechatService {
         stateInfo.deviceTokenHash = this.hashDeviceToken(deviceToken);
         if (source === 'h5' && reportRegistration) {
           stateInfo.reportRegistration = true;
+          if (pageId === 'login_page' || pageId === 'register_page') {
+            stateInfo.registrationPageId = pageId;
+          }
         }
         if (source === 'h5' && typeof inviteSource === 'string') {
           const from =
@@ -276,22 +287,29 @@ export class WechatService {
       };
     }
 
-    const loginData = await this.resolveMiniProgramLogin(code, lang);
+    let reported = false;
+    const loginData = await this.resolveMiniProgramLogin(
+      code,
+      lang,
+      async (tx, id) => {
+        if (!stateInfo.reportRegistration || !this.onH5Registration) return;
+        try {
+          reported =
+            (await this.onH5Registration(
+              tx,
+              id,
+              stateInfo.registrationPageId,
+            )) === true;
+        } catch {
+          this.logger.warn('H5 registration reporting deferred to the browser');
+        }
+      },
+    );
     const user = {
       id: loginData.id,
       access_token: loginData.access_token,
       is_new_user: loginData.is_new_user,
     };
-    // Only participating browsers understand the acknowledgement. Keep this
-    // outside the enrollment retry loop and the cached completion path.
-    let reported = false;
-    if (user.is_new_user && stateInfo.reportRegistration) {
-      try {
-        reported = this.onH5Registration?.(user.id) === true;
-      } catch {
-        this.logger.warn('H5 registration reporting deferred to the browser');
-      }
-    }
     const invite = user.is_new_user ? stateInfo.invite : undefined;
     const enroll = this.onH5Signup;
     if (invite && enroll) {
@@ -744,6 +762,7 @@ export class WechatService {
   private async resolveMiniProgramLogin(
     code: string,
     lang?: string,
+    onSignup?: (tx: Transaction, id: string) => Promise<void>,
   ): Promise<{
     id: string;
     username: string;
@@ -850,6 +869,7 @@ export class WechatService {
       await manager.update(User, wechatUser.id, {
         registrationNamespaceId: namespace.id,
       });
+      await onSignup?.(tx, wechatUser.id);
       return {
         is_new_user: true,
         id: wechatUser.id,

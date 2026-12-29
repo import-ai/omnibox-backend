@@ -2,6 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { I18nService } from 'nestjs-i18n';
 import {
   H5Invite,
+  H5RegistrationPage,
   WechatCheckResponseDto,
 } from 'omniboxd/auth/dto/wechat-login.dto';
 import { CacheService } from 'omniboxd/common/cache.service';
@@ -20,6 +21,7 @@ export interface UserSocialState {
   nonce?: string;
   deviceTokenHash?: string;
   reportRegistration?: boolean;
+  registrationPageId?: H5RegistrationPage;
   invite?: H5Invite;
   userInfo?: WechatCheckResponseDto['user'];
   redirectUrl?: string;

@@ -19,6 +19,7 @@ export interface UserSocialState {
   expiresIn: number;
   nonce?: string;
   deviceTokenHash?: string;
+  reportRegistration?: boolean;
   invite?: H5Invite;
   userInfo?: WechatCheckResponseDto['user'];
   redirectUrl?: string;

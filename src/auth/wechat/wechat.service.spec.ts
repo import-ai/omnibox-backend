@@ -253,6 +253,57 @@ describe('WechatService new-user registration namespace', () => {
     },
   );
 
+  it.each(['invite', 'organic', 'legacy', 'existing', 'disabled', 'failure'])(
+    'reports a delegated registration before polling exactly once: %s',
+    async (mode) => {
+      const { service, socialService, userService } = build();
+      socialService.getState.mockResolvedValue({ type: 'weixin' });
+      const report = jest.fn(() => {
+        if (mode === 'failure') throw new Error('offline');
+        return mode !== 'disabled';
+      });
+      service.onH5Registration = report;
+      const enroll = jest
+        .fn()
+        .mockRejectedValueOnce(new Error('retry'))
+        .mockResolvedValue(null);
+      service.onH5Signup = enroll;
+      if (mode === 'existing')
+        userService.findByLoginId.mockResolvedValue({
+          id: 'user-1',
+          username: 'alice',
+        });
+      jest
+        .spyOn(global, 'fetch')
+        .mockResolvedValueOnce(Response.json({ openid: 'mini-openid' }));
+      await service.authUrl(
+        'h5',
+        undefined,
+        undefined,
+        'device',
+        mode === 'organic' ? '' : '123456',
+        'link',
+        mode !== 'legacy',
+      );
+      await service.completeMiniProgramState('s', 'code', undefined, 'device');
+      const delegated = mode !== 'legacy' && mode !== 'existing';
+      expect(report).toHaveBeenCalledTimes(delegated ? 1 : 0);
+      if (delegated) expect(report).toHaveBeenCalledWith('user-1');
+      const saved = JSON.parse(
+        JSON.stringify(socialService.updateState.mock.calls.at(-1)[1]),
+      );
+      socialService.getState.mockResolvedValue(saved);
+      await service.completeMiniProgramState('s', 'code', undefined, 'device');
+      const { user } = await service.checkState('s', 'device');
+      expect(report).toHaveBeenCalledTimes(delegated ? 1 : 0);
+      expect(enroll).toHaveBeenCalledTimes(mode === 'existing' ? 0 : 2);
+      expect(user?.is_new_user).toBe(mode !== 'existing');
+      expect(user?.registration_reported === true).toBe(
+        mode === 'invite' || mode === 'organic',
+      );
+    },
+  );
+
   it('does not infer signup from a legacy cached session', async () => {
     const { service, socialService } = build();
     const userInfo = { id: 'user-old', access_token: 'jwt-1' };

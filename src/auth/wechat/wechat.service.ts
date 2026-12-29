@@ -179,6 +179,7 @@ export class WechatService {
   }
 
   onH5Signup?: (id: string, invite: H5Invite) => Promise<H5Invite['result']>;
+  onH5Registration?: (id: string) => boolean;
 
   async authUrl(
     source: 'h5' | 'web' = 'web',
@@ -187,6 +188,7 @@ export class WechatService {
     deviceToken?: string,
     code?: string,
     inviteSource?: string,
+    reportRegistration = false,
   ): Promise<string> {
     const state = await this.socialService.generateState(
       'weixin',
@@ -199,6 +201,9 @@ export class WechatService {
       stateInfo['source'] = source;
       if (deviceToken) {
         stateInfo.deviceTokenHash = this.hashDeviceToken(deviceToken);
+        if (source === 'h5' && reportRegistration) {
+          stateInfo.reportRegistration = true;
+        }
         if (source === 'h5' && typeof inviteSource === 'string') {
           const from =
             inviteSource === 'link' || inviteSource === 'qr_code'
@@ -236,6 +241,7 @@ export class WechatService {
           id: userInfo.id,
           access_token: userInfo.access_token,
           is_new_user: userInfo.is_new_user === true,
+          registration_reported: userInfo.registration_reported,
           invite: userInfo.invite,
         },
       };
@@ -276,6 +282,16 @@ export class WechatService {
       access_token: loginData.access_token,
       is_new_user: loginData.is_new_user,
     };
+    // Only participating browsers understand the acknowledgement. Keep this
+    // outside the enrollment retry loop and the cached completion path.
+    let reported = false;
+    if (user.is_new_user && stateInfo.reportRegistration) {
+      try {
+        reported = this.onH5Registration?.(user.id) === true;
+      } catch {
+        this.logger.warn('H5 registration reporting deferred to the browser');
+      }
+    }
     const invite = user.is_new_user ? stateInfo.invite : undefined;
     const enroll = this.onH5Signup;
     if (invite && enroll) {
@@ -290,7 +306,11 @@ export class WechatService {
         this.logger.warn('H5 signup attribution pending browser retry');
       }
     }
-    stateInfo.userInfo = { ...user, invite };
+    stateInfo.userInfo = {
+      ...user,
+      invite,
+      registration_reported: reported || undefined,
+    };
     await this.socialService.updateState(state, stateInfo);
     return user;
   }

@@ -15,6 +15,7 @@ export class WechatCheckResponseDto {
     id: string;
     access_token: string;
     is_new_user?: boolean;
+    registration_reported?: boolean;
     invite?: H5Invite;
   };
 }

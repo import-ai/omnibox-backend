@@ -1,4 +1,5 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
+import * as MarkdownIt from 'markdown-it';
 import { I18nService } from 'nestjs-i18n';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { DataSource } from 'typeorm';
@@ -34,40 +35,30 @@ const eligibleAnswer = String.raw`
         OR COALESCE(child.attrs->'tool_call'->'decisions', '[]') NOT IN ('[]', 'null'))
   )`;
 
-// Exclude citation-only answers and empty Markdown blocks. Keep actual code,
-// images and punctuation, including a divider inside a nonempty code block.
+// Match the client renderer: only text, code and images can make an answer visible.
+// Parse tokens without rendering HTML or fetching link targets.
+const markdown = new MarkdownIt({ typographer: true });
+
+function visibleToken(token: MarkdownIt.Token): boolean {
+  switch (token.type) {
+    case 'inline':
+      return token.children?.some(visibleToken) ?? false;
+    case 'text':
+    case 'code_inline':
+    case 'code_block':
+    case 'fence':
+      return /[^\s\u200B-\u200D\uFEFF]/u.test(token.content);
+    case 'image':
+      return true;
+    default:
+      return false;
+  }
+}
+
 function hasVisibleContent(content: unknown): boolean {
   if (typeof content !== 'string') return false;
-  const body = content
-    .replace(/\[\[\d+\]\](?:\([^)\s]+\))?/g, '')
-    .replace(/[\u200B-\u200D\u2060\uFEFF]/gu, '');
-  let fence = '';
-  for (const line of body.split(/\r?\n/)) {
-    const text = line.trim();
-    if (!text) continue;
-    if (fence) {
-      if (!text.startsWith(fence) || !/^(`+|~+)$/.test(text)) return true;
-      fence = '';
-      continue;
-    }
-    if (/^(?: {4}|\t)/.test(line)) return true;
-    const marker = text.match(/^(?:`{3,}|~{3,})/);
-    if (marker) {
-      // A backtick in the info string makes this inline text, not a fence.
-      if (marker[0][0] === '`' && text.slice(marker[0].length).includes('`'))
-        return true;
-      fence = marker[0];
-      continue;
-    }
-    if (
-      /^(?:#{1,6}|[>*+-]|\d{1,9}[.)]|(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/.test(
-        text,
-      )
-    )
-      continue;
-    return true;
-  }
-  return false;
+  const body = content.replace(/\[\[\d+\]\](?:\([^)\s]+\))?/g, '');
+  return !!body.trim() && markdown.parse(body, {}).some(visibleToken);
 }
 
 interface Operation {
@@ -97,7 +88,7 @@ export class AnswerFeedbackService {
     const ids = Object.values(result.mapping)
       .filter(
         ({ message }) =>
-          message.role === 'assistant' && hasVisibleContent(message.content),
+          message.role === 'assistant' && typeof message.content === 'string',
       )
       .map(({ id }) => id);
     if (!ids.length) return result;
@@ -116,7 +107,10 @@ export class AnswerFeedbackService {
       [conversationId, userId, ids],
     );
     for (const { id, state, revision } of rows) {
-      Object.assign(result.mapping[id], { feedback: { state, revision } });
+      const answer = result.mapping[id];
+      if (hasVisibleContent(answer.message.content)) {
+        Object.assign(answer, { feedback: { state, revision } });
+      }
     }
     return result;
   }

@@ -215,6 +215,10 @@ describe('Private answer feedback', () => {
       '```js\n```',
       ' \n\t ',
       '[[2]](C2)\u200B',
+      '> ---',
+      '> #',
+      '[source]: https://example.com',
+      '[ ](https://example.com)',
     ];
     const visible = [
       '[]',
@@ -223,6 +227,8 @@ describe('Private answer feedback', () => {
       '```code```',
       '```ts\n---\n```',
       '![](image)',
+      '> Visible text',
+      '[source](https://example.com)',
     ];
     const items = await Promise.all([...empty, ...visible].map(content));
     const details = await client

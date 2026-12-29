@@ -685,6 +685,7 @@ export class AuthService {
       });
 
       return {
+        is_new_user: false,
         id: existingUser.id,
         access_token: this.jwtService.sign({
           sub: existingUser.id,
@@ -733,6 +734,7 @@ export class AuthService {
       await this.handleUserInvitation(user.id, invitation, tx);
 
       return {
+        is_new_user: true,
         id: user.id,
         access_token: this.jwtService.sign({
           sub: user.id,

@@ -36,6 +36,8 @@ export class WechatController extends SocialController {
     @Query('h5_redirect') h5Redirect?: string,
     @Query('redirect') redirect?: string,
     @Query('device_token') deviceToken?: string,
+    @Query('invite_code') code?: string,
+    @Query('invite_source') inviteSource?: string,
   ) {
     const finalSource = source || (isH5 ? 'h5' : 'web');
     return this.wechatService.authUrl(
@@ -43,6 +45,8 @@ export class WechatController extends SocialController {
       h5Redirect,
       redirect,
       deviceToken,
+      code,
+      inviteSource,
     );
   }
 

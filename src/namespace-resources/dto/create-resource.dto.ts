@@ -1,5 +1,7 @@
+import { Expose } from 'class-transformer';
 import {
   IsArray,
+  IsBoolean,
   IsEnum,
   IsNotEmpty,
   IsObject,
@@ -58,4 +60,11 @@ export class CreateResourceDto {
     message: i18nValidationMessage('validation.errors.isNotEmpty'),
   })
   file_id?: string;
+}
+
+export class CreateResourceRequestDto extends CreateResourceDto {
+  @Expose({ name: 'create_once' })
+  @IsOptional()
+  @IsBoolean({ message: i18nValidationMessage('validation.errors.isBoolean') })
+  createOnce?: boolean;
 }

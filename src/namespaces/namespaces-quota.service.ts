@@ -2,6 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { trace } from '@opentelemetry/api';
 import { plainToInstance } from 'class-transformer';
+import { I18nService } from 'nestjs-i18n';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { getActiveTraceHeaders } from 'omniboxd/tracing/trace-headers';
 
@@ -18,7 +19,10 @@ interface ProNamespaceInfo {
 export class NamespacesQuotaService {
   private readonly proUrl: string | undefined;
 
-  constructor(private readonly configService: ConfigService) {
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly i18n: I18nService,
+  ) {
     this.proUrl = this.configService.get<string>('OBB_PRO_URL');
   }
 
@@ -111,6 +115,16 @@ export class NamespacesQuotaService {
         trace.getActiveSpan()?.recordException(error);
       }
       throw error;
+    }
+  }
+
+  async assertWritable(namespaceId: string): Promise<void> {
+    if (await this.isNamespaceReadonly(namespaceId)) {
+      throw new AppException(
+        this.i18n.t('namespace.errors.storageQuotaExceeded'),
+        'STORAGE_QUOTA_EXCEEDED',
+        HttpStatus.FORBIDDEN,
+      );
     }
   }
 

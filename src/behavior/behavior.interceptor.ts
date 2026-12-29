@@ -107,7 +107,13 @@ export class BehaviorInterceptor implements NestInterceptor {
                 subscriber.next(value);
               },
               error: (error) => {
-                if (active)
+                if (
+                  active &&
+                  !(
+                    context.action_type === 'resource_add' &&
+                    context.changed === false
+                  )
+                )
                   void this.behavior
                     .result(context, 'failed')
                     .catch(() => undefined);

@@ -1,12 +1,9 @@
 import {
   CallHandler,
   ExecutionContext,
-  HttpStatus,
   Injectable,
   NestInterceptor,
 } from '@nestjs/common';
-import { I18nService } from 'nestjs-i18n';
-import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { Observable } from 'rxjs';
 
 import { NamespacesQuotaService } from '../namespaces-quota.service';
@@ -15,7 +12,6 @@ import { NamespacesQuotaService } from '../namespaces-quota.service';
 export class NamespaceReadonlyInterceptor implements NestInterceptor {
   constructor(
     private readonly namespacesQuotaService: NamespacesQuotaService,
-    private readonly i18n: I18nService,
   ) {}
 
   async intercept(
@@ -32,20 +28,8 @@ export class NamespaceReadonlyInterceptor implements NestInterceptor {
       request.query?.namespaceId ??
       request.apiKey?.namespaceId;
 
-    if (!namespaceId) {
-      return next.handle();
-    }
-
-    const isReadonly =
-      await this.namespacesQuotaService.isNamespaceReadonly(namespaceId);
-
-    if (isReadonly) {
-      const message = this.i18n.t('namespace.errors.storageQuotaExceeded');
-      throw new AppException(
-        message,
-        'STORAGE_QUOTA_EXCEEDED',
-        HttpStatus.FORBIDDEN,
-      );
+    if (namespaceId) {
+      await this.namespacesQuotaService.assertWritable(namespaceId);
     }
 
     return next.handle();

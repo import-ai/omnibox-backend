@@ -15,7 +15,7 @@ import {
 import { I18n, I18nContext } from 'nestjs-i18n';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { UserId } from 'omniboxd/decorators/user-id.decorator';
-import { CreateResourceDto } from 'omniboxd/namespace-resources/dto/create-resource.dto';
+import { CreateResourceRequestDto } from 'omniboxd/namespace-resources/dto/create-resource.dto';
 import { UpdateResourceDto } from 'omniboxd/namespace-resources/dto/update-resource.dto';
 import { NamespaceResourcesService } from 'omniboxd/namespace-resources/namespace-resources.service';
 import { withoutClientOrigin } from 'omniboxd/namespace-resources/resource-attrs';
@@ -81,20 +81,19 @@ export class NamespaceResourcesController {
   }
 
   @Post()
-  @CheckNamespaceReadonly()
   async create(
     @UserId() userId: string,
     @Param('namespaceId') namespaceId: string,
-    @Body() data: CreateResourceDto,
+    @Body() data: CreateResourceRequestDto,
   ) {
-    const newResource = await this.namespaceResourcesService.create(
+    const resourceId = await this.namespaceResourcesService.createForUser(
       userId,
       namespaceId,
       { ...data, attrs: withoutClientOrigin(data.attrs) },
     );
     return await this.namespaceResourcesService.getResource({
       namespaceId,
-      resourceId: newResource.id,
+      resourceId,
       userId,
     });
   }

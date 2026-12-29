@@ -26,7 +26,10 @@ import { PermissionsService } from 'omniboxd/permissions/permissions.service';
 import { ResourcePermission } from 'omniboxd/permissions/resource-permission.enum';
 import { ResourceMetaDto } from 'omniboxd/resources/dto/resource-meta.dto';
 import { ResourceSortRequestDto } from 'omniboxd/resources/dto/resource-sort-request.dto';
+import { ResourceType } from 'omniboxd/resources/entities/resource.entity';
+import { Transaction } from 'omniboxd/utils/transaction-utils';
 
+import { AttachmentImportsService } from './attachment-imports.service';
 import {
   BatchCreateFolderDto,
   BatchMoveResourcesDto,
@@ -36,6 +39,10 @@ import {
   InitializeManualSortRequestDto,
   UpdateManualSortRequestDto,
 } from './dto/manual-resource-sort.dto';
+import {
+  CreateWithImagesRequestDto,
+  PrepareAttachmentImportsRequestDto,
+} from './dto/prepare-attachment-imports.dto';
 import { ResourceSummaryDto } from './dto/resource-summary.dto';
 import { TrashListResponseDto } from './dto/trash-list-response.dto';
 
@@ -46,6 +53,7 @@ export class NamespaceResourcesController {
     private readonly resourceSortingService: ResourceSortingService,
     private readonly permissionsService: PermissionsService,
     private readonly resourceRetryService: ResourceRetryService,
+    private readonly imageImports: AttachmentImportsService,
   ) {}
 
   @Get()
@@ -443,6 +451,65 @@ export class NamespaceResourcesController {
     );
   }
 
+  @Post(':resourceId/attachment-imports/prepare')
+  @CheckNamespaceReadonly()
+  prepareImages(
+    @UserId() userId: string,
+    @Param('namespaceId') namespaceId: string,
+    @Param('resourceId') resourceId: string,
+    @Body() data: PrepareAttachmentImportsRequestDto,
+  ) {
+    return this.imageImports.prepare({ userId, namespaceId, resourceId }, data);
+  }
+
+  @Post(':parentId/draft-images/prepare')
+  @CheckNamespaceReadonly()
+  prepareDraftImages(
+    @UserId() userId: string,
+    @Param('namespaceId') namespaceId: string,
+    @Param('parentId') parentId: string,
+    @Body() data: PrepareAttachmentImportsRequestDto,
+  ) {
+    return this.imageImports.prepare(
+      { userId, namespaceId, resourceId: parentId },
+      data,
+      true,
+    );
+  }
+
+  @Post(':parentId/draft-images/create')
+  @CheckNamespaceReadonly()
+  async createWithImages(
+    @UserId() userId: string,
+    @Param('namespaceId') namespaceId: string,
+    @Param('parentId') parentId: string,
+    @Body() data: CreateWithImagesRequestDto,
+  ) {
+    const resourceId = await this.imageImports.save(
+      { userId, namespaceId, resourceId: parentId },
+      data,
+      async (tx) => {
+        const created = await this.namespaceResourcesService.create(
+          userId,
+          namespaceId,
+          {
+            name: data.name,
+            content: data.content,
+            parentId,
+            resourceType: ResourceType.DOC,
+          },
+          tx,
+        );
+        return created.id;
+      },
+    );
+    return this.namespaceResourcesService.getResource({
+      namespaceId,
+      userId,
+      resourceId,
+    });
+  }
+
   @Patch(':resourceId')
   @CheckNamespaceReadonly()
   async update(
@@ -462,13 +529,26 @@ export class NamespaceResourcesController {
       const message = i18n.t('auth.errors.notAuthorized');
       throw new AppException(message, 'NOT_AUTHORIZED', HttpStatus.FORBIDDEN);
     }
-    await this.namespaceResourcesService.update(
-      namespaceId,
-      userId,
-      resourceId,
-      data,
-      { preserveAttrsOrigin: true },
-    );
+    const save = (tx?: Transaction) =>
+      this.namespaceResourcesService.update(
+        namespaceId,
+        userId,
+        resourceId,
+        data,
+        { preserveAttrsOrigin: true, tx },
+      );
+    if (data.attachmentImportIds) {
+      await this.imageImports.save(
+        { userId, namespaceId, resourceId },
+        data,
+        async (tx) => {
+          await save(tx);
+          return resourceId;
+        },
+      );
+    } else {
+      await save();
+    }
     return await this.namespaceResourcesService.getResource({
       namespaceId,
       resourceId,

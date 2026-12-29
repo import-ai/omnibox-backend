@@ -26,6 +26,9 @@ import { TaskRetryModule } from 'omniboxd/task-retry/task-retry.module';
 import { Task } from 'omniboxd/tasks/tasks.entity';
 import { TasksModule } from 'omniboxd/tasks/tasks.module';
 
+import { AttachmentImportsService } from './attachment-imports.service';
+import { AttachmentImport } from './entities/attachment-import.entity';
+
 @Module({
   exports: [
     NamespaceResourcesService,
@@ -34,6 +37,7 @@ import { TasksModule } from 'omniboxd/tasks/tasks.module';
     VisibleResourcesService,
   ],
   providers: [
+    AttachmentImportsService,
     NamespaceResourcesService,
     OpenResourcesService,
     ResourceSortPreferenceService,
@@ -48,7 +52,7 @@ import { TasksModule } from 'omniboxd/tasks/tasks.module';
     FileResourcesController,
   ],
   imports: [
-    TypeOrmModule.forFeature([Resource]),
+    TypeOrmModule.forFeature([Resource, AttachmentImport]),
     TypeOrmModule.forFeature([Task]),
     TypeOrmModule.forFeature([Namespace]),
     TypeOrmModule.forFeature([NamespaceMember]),

@@ -1,5 +1,8 @@
 import { Expose, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
   IsArray,
   IsEnum,
   IsHash,
@@ -9,6 +12,7 @@ import {
   IsString,
   IsUUID,
   MaxLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { i18nValidationMessage } from 'nestjs-i18n';
@@ -87,4 +91,15 @@ export class UpdateResourceDto {
   @IsOptional()
   @Expose({ name: 'orphaned_comment_thread_ids' })
   orphanedCommentThreadIds?: string[];
+
+  @ValidateIf(
+    (data: UpdateResourceDto) => data.attachmentImportIds !== undefined,
+  )
+  @Expose({ name: 'attachment_import_ids' })
+  @IsArray()
+  @ArrayUnique()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(256)
+  @IsUUID(undefined, { each: true })
+  attachmentImportIds?: string[];
 }

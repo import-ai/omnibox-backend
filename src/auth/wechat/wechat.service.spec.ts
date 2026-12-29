@@ -1,4 +1,5 @@
 import { ConfigService } from '@nestjs/config';
+import { Transaction } from 'omniboxd/utils/transaction-utils';
 
 import { WechatService } from './wechat.service';
 
@@ -111,6 +112,8 @@ describe('WechatService new-user registration namespace', () => {
 
   it('records the personal namespace on a mini-program sign-up', async () => {
     const { service, manager } = build();
+    const report = jest.fn();
+    service.onH5Registration = report;
     jest
       .spyOn(global, 'fetch')
       .mockResolvedValueOnce(
@@ -119,11 +122,13 @@ describe('WechatService new-user registration namespace', () => {
 
     await expect(
       service.miniProgramLogin('code-1', 'zh'),
-    ).resolves.toMatchObject({
+    ).resolves.toStrictEqual({
       id: 'user-1',
+      username: 'alice',
       access_token: 'jwt-1',
       is_new_user: true,
     });
+    expect(report).not.toHaveBeenCalled();
     expect(manager.update).toHaveBeenCalledWith(expect.anything(), 'user-1', {
       registrationNamespaceId: 'ns-1',
     });
@@ -252,6 +257,153 @@ describe('WechatService new-user registration namespace', () => {
       });
     },
   );
+
+  it.each(['invite', 'organic', 'legacy', 'existing', 'disabled', 'failure'])(
+    'queues a delegated registration before polling exactly once: %s',
+    async (mode) => {
+      const { service, socialService, userService, namespaceService } = build();
+      socialService.getState.mockResolvedValue({ type: 'weixin' });
+      const report = jest.fn().mockResolvedValue(mode !== 'disabled');
+      if (mode === 'failure') report.mockRejectedValue(new Error('offline'));
+      service.onH5Registration = report;
+      const enroll = jest
+        .fn()
+        .mockRejectedValueOnce(new Error('retry'))
+        .mockResolvedValue(null);
+      service.onH5Signup = enroll;
+      if (mode === 'existing')
+        userService.findByLoginId.mockResolvedValue({
+          id: 'user-1',
+          username: 'alice',
+        });
+      jest
+        .spyOn(global, 'fetch')
+        .mockResolvedValueOnce(Response.json({ openid: 'mini-openid' }));
+      await service.authUrl(
+        'h5',
+        undefined,
+        undefined,
+        'device',
+        mode === 'organic' ? '' : '123456',
+        'link',
+        mode !== 'legacy',
+        'register_page',
+      );
+      await expect(
+        service.completeMiniProgramState('s', 'code', undefined, 'device'),
+      ).resolves.toStrictEqual({
+        id: 'user-1',
+        access_token: 'jwt-1',
+        is_new_user: mode !== 'existing',
+      });
+      const delegated = mode !== 'legacy' && mode !== 'existing';
+      expect(report).toHaveBeenCalledTimes(delegated ? 1 : 0);
+      if (delegated) {
+        const signupTx = namespaceService.createUserNamespace.mock.calls[0][2];
+        expect(report).toHaveBeenCalledWith(
+          signupTx,
+          'user-1',
+          'register_page',
+        );
+      }
+      const saved = JSON.parse(
+        JSON.stringify(socialService.updateState.mock.calls.at(-1)[1]),
+      );
+      socialService.getState.mockResolvedValue(saved);
+      await service.completeMiniProgramState('s', 'code', undefined, 'device');
+      const { user } = await service.checkState('s', 'device');
+      expect(report).toHaveBeenCalledTimes(delegated ? 1 : 0);
+      expect(enroll).toHaveBeenCalledTimes(mode === 'existing' ? 0 : 2);
+      expect(user?.is_new_user).toBe(mode !== 'existing');
+      expect(user?.registration_reported === true).toBe(
+        mode === 'invite' || mode === 'organic',
+      );
+    },
+  );
+
+  it.each([
+    ['h5', 'device', true, 'login_page', 'login_page'],
+    ['h5', 'device', true, 'unknown', undefined],
+    ['h5', 'device', false, 'login_page', undefined],
+    ['web', 'device', true, 'login_page', undefined],
+    ['h5', undefined, true, 'login_page', undefined],
+  ] as const)(
+    'limits page context to delegated H5 sessions: %s %s %s %s',
+    async (source, token, delegate, page, expected) => {
+      const { service, socialService } = build();
+      socialService.getState.mockResolvedValue({ type: 'weixin' });
+      await service.authUrl(
+        source,
+        undefined,
+        undefined,
+        token,
+        undefined,
+        undefined,
+        delegate,
+        page,
+      );
+      const state = socialService.updateState.mock.calls[0][1];
+      expect(state.registrationPageId).toBe(expected);
+      expect(state.reportRegistration === true).toBe(
+        source === 'h5' && !!token && delegate,
+      );
+    },
+  );
+
+  it('does not acknowledge or dispatch a registration on transaction rollback', async () => {
+    const { service, socialService, manager } = build();
+    socialService.getState.mockResolvedValue({ type: 'weixin' });
+    await service.authUrl(
+      'h5',
+      undefined,
+      undefined,
+      'device',
+      undefined,
+      undefined,
+      true,
+    );
+    socialService.updateState.mockClear();
+    jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValueOnce(Response.json({ openid: 'mini-openid' }));
+    manager.transaction.mockImplementationOnce(async (callback) => {
+      await callback(manager);
+      throw new Error('rollback');
+    });
+    const dispatch = jest.fn();
+    const report = jest.fn((tx: Transaction) => {
+      tx.afterCommitHooks.push(dispatch);
+      return Promise.resolve(true);
+    });
+    service.onH5Registration = report;
+    await expect(
+      service.completeMiniProgramState('s', 'code', undefined, 'device'),
+    ).rejects.toThrow('rollback');
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(socialService.updateState).not.toHaveBeenCalled();
+  });
+
+  it('leaves reporting to the browser when no registration hook is installed', async () => {
+    const { service, socialService } = build();
+    socialService.getState.mockResolvedValue({ type: 'weixin' });
+    await service.authUrl(
+      'h5',
+      undefined,
+      undefined,
+      'device',
+      undefined,
+      undefined,
+      true,
+    );
+    jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValueOnce(Response.json({ openid: 'mini-openid' }));
+    await service.completeMiniProgramState('s', 'code', undefined, 'device');
+    const { user } = await service.checkState('s', 'device');
+    expect(user?.is_new_user).toBe(true);
+    expect(user?.registration_reported).toBeUndefined();
+  });
 
   it('does not infer signup from a legacy cached session', async () => {
     const { service, socialService } = build();

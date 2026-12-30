@@ -1,9 +1,11 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import * as MarkdownIt from 'markdown-it';
 import { I18nService } from 'nestjs-i18n';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { DataSource } from 'typeorm';
 
+import type { AnswerFeedbackContext } from './answer-feedback-context';
 import { ConversationsService } from './conversations.service';
 import {
   AnswerFeedback,
@@ -74,6 +76,7 @@ export class AnswerFeedbackService {
     private readonly dataSource: DataSource,
     private readonly conversations: ConversationsService,
     private readonly i18n: I18nService,
+    private readonly config: ConfigService,
   ) {}
 
   /** Only the authenticated conversation routes call this, never the shared serializer. */
@@ -121,6 +124,7 @@ export class AnswerFeedbackService {
     userId: string,
     messageId: string,
     input: AnswerFeedbackRequestDto,
+    context?: AnswerFeedbackContext,
   ): Promise<AnswerFeedbackResponseDto> {
     await this.conversations.findOneForUserInNamespace(
       conversationId,
@@ -153,19 +157,32 @@ export class AnswerFeedbackService {
         [messageId, userId],
       );
       const revision = (current?.revision ?? 0) + 1;
+      const previous = current?.state ?? 'none';
+      // Store delivery metadata on the receipt itself, so a replay cannot
+      // lose the original attribution or schedule a second event.
+      const event =
+        previous !== input.state &&
+        context &&
+        this.config.get<string>('OBB_PRO_URL')
+          ? context
+          : null;
       const [created] = await tx.query<Operation[]>(
         `INSERT INTO answer_feedback_operations
-           (user_id, operation_id, message_id, previous_state, state, revision, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp())
+           (user_id, operation_id, message_id, previous_state, state, revision, created_at,
+            event_context, event_uuid, next_attempt_at)
+         VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp(), $7::jsonb,
+                 CASE WHEN $7 IS NOT NULL THEN gen_random_uuid() END,
+                 CASE WHEN $7 IS NOT NULL THEN now() END)
          ON CONFLICT (user_id, operation_id) DO NOTHING
          RETURNING message_id, previous_state, state, created_at`,
         [
           userId,
           input.operation_id,
           messageId,
-          current?.state ?? 'none',
+          previous,
           input.state,
           revision,
+          event,
         ],
       );
       const operation =

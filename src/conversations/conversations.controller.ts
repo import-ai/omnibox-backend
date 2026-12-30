@@ -1,8 +1,11 @@
+import type { IncomingHttpHeaders } from 'node:http';
+
 import {
   Body,
   Controller,
   Delete,
   Get,
+  Headers,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -15,6 +18,7 @@ import { UserId } from 'omniboxd/decorators/user-id.decorator';
 import { ChatClientCompatibilityInterceptor } from 'omniboxd/interceptor/chat-client-compatibility.interceptor';
 
 import { AnswerFeedbackService } from './answer-feedback.service';
+import { answerFeedbackContext } from './answer-feedback-context';
 import { ConversationHistoryService } from './conversation-history.service';
 import { ConversationsService } from './conversations.service';
 import { AnswerFeedbackRequestDto } from './dto/answer-feedback.dto';
@@ -83,8 +87,16 @@ export class ConversationsController {
     @Param('messageId', ParseUUIDPipe) messageId: string,
     @UserId() userId: string,
     @Body() input: AnswerFeedbackRequestDto,
+    @Headers() headers?: IncomingHttpHeaders,
   ) {
-    return this.feedback.save(namespaceId, id, userId, messageId, input);
+    return this.feedback.save(
+      namespaceId,
+      id,
+      userId,
+      messageId,
+      input,
+      answerFeedbackContext(headers),
+    );
   }
 
   @Get(':id/messages')

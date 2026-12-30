@@ -2,6 +2,11 @@ import { ConfigService } from '@nestjs/config';
 import { GoogleService } from 'omniboxd/auth/google/google.service';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { fetchWithRetry } from 'omniboxd/utils/fetch-with-retry';
+import {
+  attempt,
+  checkRegistrationRecovery,
+  registrationFixture,
+} from 'test/web-registration-fixture';
 
 jest.mock('omniboxd/utils/fetch-with-retry', () => ({
   fetchWithRetry: jest.fn(),
@@ -258,13 +263,7 @@ describe('GoogleService', () => {
     };
     const manager = { transaction: jest.fn(), update: jest.fn() };
     manager.transaction.mockImplementation((callback) => callback(manager));
-    const socialService = {
-      getState: jest.fn().mockResolvedValue({
-        redirectUrl: 'https://omnibox.pro/callback',
-      }),
-      updateState: jest.fn().mockResolvedValue(undefined),
-      getValidUsername: jest.fn().mockResolvedValue('alice'),
-    };
+    const { cache, socialService } = registrationFixture();
     const service = new GoogleService(
       configService,
       jwtService as never,
@@ -274,7 +273,7 @@ describe('GoogleService', () => {
       { t: (key: string) => key } as never,
       socialService as never,
     );
-    const callback = (userId = '') => {
+    const callback = (userId = '', attemptId?: string) => {
       jest
         .mocked(fetchWithRetry)
         .mockResolvedValueOnce(
@@ -283,9 +282,15 @@ describe('GoogleService', () => {
         .mockResolvedValueOnce(
           Response.json({ sub: 'google-sub', email: 'alice@example.com' }),
         );
-      return service.handleCallback('code-1', 'state-1', userId, 'zh');
+      return service.handleCallback(
+        'code-1',
+        'state-1',
+        userId,
+        'zh',
+        attemptId,
+      );
     };
-    return { callback, manager, userService, socialService };
+    return { callback, manager, userService, socialService, cache };
   }
 
   it('marks only the first web sign-up as new and caches the same result', async () => {
@@ -317,6 +322,8 @@ describe('GoogleService', () => {
     expect(manager.update).toHaveBeenCalledTimes(1);
   });
 
+  checkRegistrationRecovery('google', webCallback);
+
   it.each([
     ['existing login', false, true],
     ['email match', false, false],
@@ -331,7 +338,8 @@ describe('GoogleService', () => {
       if (!binding && !bound)
         userService.findByEmail.mockResolvedValue(existing);
       userService.bindingExistUser.mockResolvedValue(existing);
-      const result = await callback(binding ? existing.id : '');
+      const result = await callback(binding ? existing.id : '', attempt);
+      expect(result).not.toHaveProperty('registration_recovery_id');
       expect(result).toMatchObject({
         id: existing.id,
         is_new_user: false,

@@ -1,5 +1,10 @@
 import { ConfigService } from '@nestjs/config';
 import * as appleSignin from 'apple-signin-auth';
+import {
+  attempt,
+  checkRegistrationRecovery,
+  registrationFixture,
+} from 'test/web-registration-fixture';
 
 import { AppleService } from './apple.service';
 
@@ -25,15 +30,7 @@ function build() {
   const manager = { transaction: jest.fn(), update: jest.fn() };
   manager.transaction.mockImplementation((callback) => callback(manager));
   const dataSource = { manager };
-  const socialService = {
-    getState: jest.fn().mockResolvedValue({
-      nonce: 'nonce-1',
-      redirectUrl: 'https://omnibox.pro/callback',
-    }),
-    updateState: jest.fn().mockResolvedValue(undefined),
-    getValidUsername: jest.fn().mockResolvedValue('alice'),
-    formatName: jest.fn().mockReturnValue('alice'),
-  };
+  const { cache, socialService } = registrationFixture();
   const config = {
     OBB_APPLE_CLIENT_ID: 'apple-client',
     OBB_APPLE_MOBILE_CLIENT_ID: 'apple-mobile-client',
@@ -51,7 +48,7 @@ function build() {
     { t: (key: string) => key } as never,
     socialService as never,
   );
-  return { service, manager, userService, socialService };
+  return { service, manager, userService, socialService, cache };
 }
 
 describe('AppleService new-user registration namespace', () => {
@@ -82,15 +79,22 @@ describe('AppleService new-user registration namespace', () => {
   });
 
   function webCallback() {
-    const { service, manager, userService, socialService } = build();
+    const { service, manager, userService, socialService, cache } = build();
     jest.mocked(appleSignin.verifyIdToken).mockResolvedValue({
       sub: 'apple-sub',
       email: 'alice@example.com',
       email_verified: 'true',
     } as never);
-    const callback = (userId = '') =>
-      service.handleCallback('id-token', 'state-1', undefined, userId, 'zh');
-    return { callback, manager, userService, socialService };
+    const callback = (userId = '', attemptId?: string) =>
+      service.handleCallback(
+        'id-token',
+        'state-1',
+        undefined,
+        userId,
+        'zh',
+        attemptId,
+      );
+    return { callback, manager, userService, socialService, cache };
   }
 
   it('marks only the first web sign-up as new and caches the same result', async () => {
@@ -121,6 +125,8 @@ describe('AppleService new-user registration namespace', () => {
     expect(manager.update).toHaveBeenCalledTimes(1);
   });
 
+  checkRegistrationRecovery('apple', webCallback);
+
   it.each([
     ['existing login', false, true],
     ['email match', false, false],
@@ -135,7 +141,8 @@ describe('AppleService new-user registration namespace', () => {
       if (!binding && !bound)
         userService.findByEmail.mockResolvedValue(existing);
       userService.bindingExistUser.mockResolvedValue(existing);
-      const result = await callback(binding ? existing.id : '');
+      const result = await callback(binding ? existing.id : '', attempt);
+      expect(result).not.toHaveProperty('registration_recovery_id');
       expect(result).toMatchObject({
         id: existing.id,
         is_new_user: false,

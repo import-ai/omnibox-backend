@@ -79,6 +79,7 @@ export class AppleService {
     user: AppleUserData | undefined,
     userId: string | undefined,
     lang?: string,
+    attemptId?: string,
   ): Promise<WebSocialLoginResponseDto> {
     const stateInfo = await this.socialService.getState(state);
     if (!stateInfo) {
@@ -178,6 +179,11 @@ export class AppleService {
     if (existingUser) {
       const returnValue = {
         is_new_user: false,
+        ...(await this.socialService.recoverWebRegistration(
+          'apple',
+          existingUser.id,
+          attemptId,
+        )),
         id: existingUser.id,
         access_token: this.jwtService.sign({
           sub: existingUser.id,
@@ -274,6 +280,11 @@ export class AppleService {
         registrationNamespaceId: namespace.id,
       });
 
+      await this.socialService.rememberWebRegistration(
+        'apple',
+        appleUser.id,
+        attemptId,
+      );
       const returnValue = {
         is_new_user: true,
         id: appleUser.id,

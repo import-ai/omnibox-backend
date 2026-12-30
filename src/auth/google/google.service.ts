@@ -116,6 +116,7 @@ export class GoogleService {
     state: string,
     userId: string,
     lang?: string,
+    attemptId?: string,
   ): Promise<WebSocialLoginResponseDto> {
     const stateInfo = await this.socialService.getState(state);
     if (!stateInfo) {
@@ -252,6 +253,11 @@ export class GoogleService {
     if (existingUser) {
       const returnValue = {
         is_new_user: false,
+        ...(await this.socialService.recoverWebRegistration(
+          'google',
+          existingUser.id,
+          attemptId,
+        )),
         id: existingUser.id,
         access_token: this.jwtService.sign({
           sub: existingUser.id,
@@ -326,6 +332,11 @@ export class GoogleService {
         registrationNamespaceId: namespace.id,
       });
 
+      await this.socialService.rememberWebRegistration(
+        'google',
+        googleUser.id,
+        attemptId,
+      );
       const returnValue = {
         is_new_user: true,
         id: googleUser.id,

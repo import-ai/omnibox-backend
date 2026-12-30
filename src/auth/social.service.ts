@@ -1,4 +1,5 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { isUUID } from 'class-validator';
 import { I18nService } from 'nestjs-i18n';
 import {
   H5Invite,
@@ -32,6 +33,8 @@ const ALL_CJK_PATTERN =
 
 @Injectable()
 export class SocialService {
+  private readonly logger = new Logger(SocialService.name);
+  private readonly registrationNamespace = '/social/web-registrations';
   private readonly namespace = '/social/states';
   private readonly minUsernameLength = 2;
   private readonly maxUsernameLength = 32;
@@ -89,6 +92,46 @@ export class SocialService {
         data,
         ttl,
       );
+    }
+  }
+
+  // Correlate a lost response with a browser attempt, never with a session
+  // credential. Only a fresh sign-up can start the attribution window.
+  async rememberWebRegistration(
+    provider: 'google' | 'apple',
+    userId: string,
+    attemptId?: string,
+  ): Promise<void> {
+    if (!isUUID(attemptId, '4')) return;
+    try {
+      await this.cacheService.set(
+        this.registrationNamespace,
+        `${provider}:${userId}`,
+        attemptId,
+        15 * 60 * 1000,
+      );
+    } catch {
+      this.logger.warn('Unable to save web registration attempt');
+    }
+  }
+
+  async recoverWebRegistration(
+    provider: 'google' | 'apple',
+    userId: string,
+    attemptId?: string,
+  ): Promise<{ registration_recovery_id?: string }> {
+    if (!isUUID(attemptId, '4')) return {};
+    try {
+      // A retry response may also be lost. The browser consumes its local
+      // attempt once; reads must neither remove nor renew the original ID.
+      const id = await this.cacheService.get<string>(
+        this.registrationNamespace,
+        `${provider}:${userId}`,
+      );
+      return id ? { registration_recovery_id: id } : {};
+    } catch {
+      this.logger.warn('Unable to read web registration attempt');
+      return {};
     }
   }
 

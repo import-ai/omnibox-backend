@@ -277,6 +277,7 @@ interface HandlerContext {
   queryReceivedAt?: number;
   roundFirstContentAt?: number;
   mode?: 'ask' | 'write';
+  resolvedEdition?: 'basic' | 'pro';
   firstTokenTraceReported?: boolean;
 }
 
@@ -464,7 +465,7 @@ export class StreamService implements OnModuleDestroy {
     agentStream?: AgentStream,
   ): Promise<void> {
     let resolution: WizardBaseUrlResolution | undefined;
-    if (mode === 'ask' && !body.share_id) {
+    if (mode === 'ask') {
       try {
         resolution = await this.wizardApiService.resolveAgentTarget(
           namespaceId,
@@ -472,7 +473,7 @@ export class StreamService implements OnModuleDestroy {
         );
         // Only Agent 1.1 needs the eager expansion; Agent 2.1 resolves the same
         // list lazily on its own resource_search call.
-        if (resolution.target !== 'pro') {
+        if (!body.share_id && resolution.target !== 'pro') {
           body.tools =
             (await this.expandVisibleResources(
               namespaceId,
@@ -488,6 +489,10 @@ export class StreamService implements OnModuleDestroy {
 
     const session =
       agentStream && this.streamSessions.get(agentStream.streamId);
+    if (session && resolution && !body.edition) {
+      session.handlerContext.resolvedEdition =
+        resolution.target === 'pro' ? 'pro' : 'basic';
+    }
     const redis =
       resolution?.target === 'pro' && session && !session.shareId
         ? await this.getRedisClient()
@@ -840,6 +845,12 @@ export class StreamService implements OnModuleDestroy {
         if (chunk.role === OpenAIMessageRole.ASSISTANT) {
           context.toolCalls = undefined;
           context.answeredToolCallIds = new Set();
+          if (context.resolvedEdition && chunk.attrs?.edition == null) {
+            chunk.attrs = {
+              ...chunk.attrs,
+              edition: context.resolvedEdition,
+            };
+          }
         }
         const rowSteeredTurn =
           chunk.role === OpenAIMessageRole.ASSISTANT
@@ -2608,6 +2619,7 @@ export class StreamService implements OnModuleDestroy {
           : undefined,
       tool_call: requestDto.tool_call,
       channel: requestDto.channel,
+      source_channel: requestDto.source_channel,
       images: requestDto.images,
       share_id: shareId,
       share_access_token: shareId

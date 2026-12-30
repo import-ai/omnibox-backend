@@ -126,6 +126,10 @@ export class SearchService {
     const normalizedQuery = (query || '').trim();
     const filterOptions =
       this.searchResourceFilterService.normalizeOptions(options);
+    await this.searchResourceFilterService.assertConditionLimit(
+      namespaceId,
+      filterOptions.conditions,
+    );
     if (!normalizedQuery) {
       if ((filterOptions.conditions || []).length <= 0) {
         return [];
@@ -190,6 +194,10 @@ export class SearchService {
     const normalizedQuery = (query || '').trim();
     const filterOptions =
       this.searchResourceFilterService.normalizeOptions(options);
+    await this.searchResourceFilterService.assertConditionLimit(
+      namespaceId,
+      filterOptions.conditions,
+    );
     if (!normalizedQuery) {
       if ((filterOptions.conditions || []).length <= 0) {
         return {

@@ -1,5 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import {
+  NamespaceTier,
+  normalizeNamespaceTier,
+} from 'omniboxd/namespaces/dto/namespace-tier.enum';
 import { NamespacesQuotaService } from 'omniboxd/namespaces/namespaces-quota.service';
 import { SmartFolderEntitlementsResponseDto } from 'omniboxd/smart-folders/dto/smart-folder-entitlements-response.dto';
 import {
@@ -10,7 +14,7 @@ import { ISmartFolderEntitlementsProvider } from 'omniboxd/smart-folders/smart-f
 import { Repository } from 'typeorm';
 
 const DEFAULT_ENTITLEMENTS = SmartFolderEntitlementsResponseDto.fromValues({
-  tier: 'basic',
+  tier: NamespaceTier.FREE,
   privateLimit: 1,
   teamLimit: 1,
   privateUsed: 0,
@@ -45,9 +49,10 @@ export class SmartFolderEntitlementsService implements ISmartFolderEntitlementsP
       usage.smartFolderTeamLimit ?? DEFAULT_ENTITLEMENTS.teamLimit;
     const ruleLimit =
       usage.smartFolderRuleLimit ?? DEFAULT_ENTITLEMENTS.ruleLimit;
+    const tier = normalizeNamespaceTier(usage.tier);
 
     return SmartFolderEntitlementsResponseDto.fromValues({
-      tier: ruleLimit > DEFAULT_ENTITLEMENTS.ruleLimit ? 'premium' : 'basic',
+      tier,
       privateLimit,
       teamLimit,
       trashRetentionDays: usage.trashRetentionDays,

@@ -30,7 +30,6 @@ import { APIKey, APIKeyAuth } from 'omniboxd/auth/decorators';
 import { UserId } from 'omniboxd/decorators/user-id.decorator';
 import { OpenResourcesService } from 'omniboxd/namespace-resources/open-resources.service';
 import { CheckNamespaceReadonly } from 'omniboxd/namespaces/decorators/check-storage-quota.decorator';
-import { SkipOpenAPIQuota } from 'omniboxd/open-api/open-api-quota.decorator';
 import { ResourcePermission } from 'omniboxd/permissions/resource-permission.enum';
 
 import { AttachmentsService } from './attachments.service';
@@ -84,7 +83,6 @@ export class OpenAttachmentsController {
   }
 
   @Post()
-  @SkipOpenAPIQuota()
   @CheckNamespaceReadonly()
   @APIKeyAuth({
     permissions: [
@@ -165,7 +163,6 @@ export class OpenAttachmentsController {
   }
 
   @Delete(':attachmentId')
-  @SkipOpenAPIQuota()
   @CheckNamespaceReadonly()
   @APIKeyAuth({
     permissions: [

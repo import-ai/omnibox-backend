@@ -5,6 +5,6 @@ import { OpenAPIQuotaService } from 'omniboxd/open-api/open-api-quota.service';
 @Module({
   imports: [NamespacesQuotaModule],
   providers: [OpenAPIQuotaService],
-  exports: [OpenAPIQuotaService],
+  exports: [OpenAPIQuotaService, NamespacesQuotaModule],
 })
 export class OpenAPIQuotaModule {}

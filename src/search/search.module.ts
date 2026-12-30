@@ -4,6 +4,7 @@ import { ConversationsModule } from 'omniboxd/conversations/conversations.module
 import { MessagesModule } from 'omniboxd/messages/messages.module';
 import { NamespaceResourcesModule } from 'omniboxd/namespace-resources/namespace-resources.module';
 import { Namespace } from 'omniboxd/namespaces/entities/namespace.entity';
+import { NamespacesQuotaModule } from 'omniboxd/namespaces/namespaces-quota.module';
 import { PermissionsModule } from 'omniboxd/permissions/permissions.module';
 import { ResourcesModule } from 'omniboxd/resources/resources.module';
 import { OpenSearchService } from 'omniboxd/search/open.search.service';
@@ -42,6 +43,7 @@ import { SearchResourceFilterService } from './search-resource-filter.service';
   imports: [
     WizardAPIModule,
     PermissionsModule,
+    NamespacesQuotaModule,
     NamespaceResourcesModule,
     ResourcesModule,
     MessagesModule,

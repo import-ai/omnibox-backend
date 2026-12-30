@@ -7,6 +7,11 @@ import { OpenAPIRequestsQuotaDto } from 'omniboxd/open-api/open-api-quota.dto';
 import { createClient, RedisClientType } from 'redis';
 
 const ROLLING_WINDOW_MS = 24 * 60 * 60 * 1000;
+const QPS_WINDOW_MS = 1000;
+
+interface HeaderSetter {
+  setHeader(name: string, value: string): unknown;
+}
 
 const CONSUME_QUOTA_SCRIPT = `
 local current = redis.call('GET', KEYS[1])
@@ -40,9 +45,53 @@ export class OpenAPIQuotaService implements OnModuleDestroy {
     }
   }
 
-  async assertAndConsume(namespaceId: string): Promise<void> {
+  isProConfigured(): boolean {
+    return this.namespacesQuotaService.isProConfigured();
+  }
+
+  async getNamespaceUsage(namespaceId: string): Promise<NamespaceUsageDto> {
+    return await this.namespacesQuotaService.getNamespaceUsage(namespaceId);
+  }
+
+  async assertQpsLimit(
+    namespaceId: string,
+    limit: number,
+    response?: HeaderSetter,
+  ): Promise<void> {
+    const normalizedLimit = Math.floor(limit ?? 0);
+    if (normalizedLimit <= 0) {
+      return;
+    }
+
+    const client = await this.getRedisClient();
+    const key = `open-api-qps:${namespaceId}`;
+    const result = (await client.eval(CONSUME_QUOTA_SCRIPT, {
+      keys: [key],
+      arguments: [normalizedLimit.toString(), QPS_WINDOW_MS.toString()],
+    })) as [number, number, number];
+
+    const [allowed] = result;
+    if (allowed === 1) {
+      return;
+    }
+
+    response?.setHeader('Retry-After', '1');
+    throw new AppException(
+      'Open API QPS limit exceeded',
+      'OPEN_API_QPS_LIMIT_EXCEEDED',
+      HttpStatus.TOO_MANY_REQUESTS,
+      { limit_per_second: normalizedLimit },
+    );
+  }
+
+  async assertAndConsume(
+    namespaceId: string,
+    namespaceUsage?: NamespaceUsageDto,
+    response?: HeaderSetter,
+  ): Promise<void> {
     const usage =
-      await this.namespacesQuotaService.getNamespaceUsage(namespaceId);
+      namespaceUsage ??
+      (await this.namespacesQuotaService.getNamespaceUsage(namespaceId));
     const limit = this.getRequestsPer24hLimit(usage);
     if (limit <= 0) {
       return;
@@ -55,15 +104,26 @@ export class OpenAPIQuotaService implements OnModuleDestroy {
       arguments: [limit.toString(), ROLLING_WINDOW_MS.toString()],
     })) as [number, number, number];
 
-    const [allowed] = result;
+    const [allowed, used, pttlMs] = result;
     if (allowed === 1) {
       return;
     }
+
+    const safeTtlMs = Math.max(0, Number(pttlMs) || 0);
+    const retryAfterSeconds = Math.max(1, Math.ceil(safeTtlMs / 1000));
+    const resetAt = new Date(Date.now() + safeTtlMs).toISOString();
+    response?.setHeader('Retry-After', String(retryAfterSeconds));
 
     throw new AppException(
       'Open API requests per 24 hours exceeded',
       'OPEN_API_REQUESTS_PER_24H_EXCEEDED',
       HttpStatus.TOO_MANY_REQUESTS,
+      {
+        limit,
+        used,
+        reset_at: resetAt,
+        retry_after_seconds: retryAfterSeconds,
+      },
     );
   }
 

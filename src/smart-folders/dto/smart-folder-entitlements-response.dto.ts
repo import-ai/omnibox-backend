@@ -1,10 +1,11 @@
 import { Expose } from 'class-transformer';
+import { NamespaceTier } from 'omniboxd/namespaces/dto/namespace-tier.enum';
 
-export type SmartFolderTier = 'basic' | 'premium';
+export type SmartFolderTier = NamespaceTier;
 
 export class SmartFolderEntitlementsResponseDto {
   @Expose()
-  tier: SmartFolderTier;
+  tier: NamespaceTier;
   @Expose({ name: 'private_limit' })
   privateLimit: number;
   @Expose({ name: 'team_limit' })

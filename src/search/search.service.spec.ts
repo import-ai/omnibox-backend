@@ -191,6 +191,7 @@ describe('SearchService', () => {
         ...options,
         conditions: ruleService.normalize(options?.conditions || []),
       })),
+      assertConditionLimit: jest.fn().mockResolvedValue(undefined),
       getMatchedResourceIds: jest.fn(
         async (_namespaceId: string, ids: string[], options: any) => {
           const conditions = options?.conditions || [];

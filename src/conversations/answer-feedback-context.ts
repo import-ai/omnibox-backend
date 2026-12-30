@@ -4,7 +4,7 @@ import { isUUID } from 'class-validator';
 
 export interface AnswerFeedbackContext {
   eventId: string;
-  platform: 'ios' | 'android';
+  platform: 'ios' | 'android' | 'web';
   appVersion: string;
   exposureId?: string;
 }
@@ -18,12 +18,15 @@ export function answerFeedbackContext(
   const exposureId = headers?.['x-posthog-exposure-id'];
   const platform = headers?.['x-client-platform'];
   const appVersion = headers?.['x-client-version'];
+  const web = platform === 'web';
   if (
     typeof eventId !== 'string' ||
-    !isUUID(eventId, '4') ||
-    (platform !== 'ios' && platform !== 'android') ||
+    (!isUUID(eventId, '4') && !(web && isUUID(eventId, '7'))) ||
+    (!web && platform !== 'ios' && platform !== 'android') ||
     typeof appVersion !== 'string' ||
-    !/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(appVersion) ||
+    !(web ? /^[0-9a-f]{7,40}$/ : /^\d{1,6}\.\d{1,6}\.\d{1,6}$/).test(
+      appVersion,
+    ) ||
     (exposureId !== undefined &&
       (typeof exposureId !== 'string' || !isUUID(exposureId, '4')))
   ) {

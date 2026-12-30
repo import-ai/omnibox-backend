@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import { ConfigService } from '@nestjs/config';
 import { Conversation } from 'omniboxd/conversations/entities/conversation.entity';
 import {
   Message,
@@ -118,6 +119,56 @@ describe('Private answer feedback', () => {
       .getRepository(Conversation)
       .findOneByOrFail({ id: conversation.id });
     expect(saved.updatedAt).toEqual(conversation.updatedAt);
+  });
+
+  it('stores one attributed event per web change across retries', async () => {
+    const a = await answer();
+    const exposureId = randomUUID();
+    const clicks = [
+      '01941f66-f431-7362-a36e-72a2241ea6df',
+      '01941f66-f431-7362-a36e-72a2241ea6e0',
+      '01941f66-f431-7362-a36e-72a2241ea6e1',
+    ];
+    const states = ['like', 'dislike', 'none'];
+    const config = client.app.get(ConfigService);
+    const original = config.get<string>('OBB_PRO_URL');
+    config.set('OBB_PRO_URL', 'http://localhost');
+    try {
+      for (const [index, state] of states.entries()) {
+        const operation = randomUUID();
+        const send = () =>
+          client
+            .put(`${base}/messages/${a.id}/feedback`)
+            .set('X-Client-Platform', 'web')
+            .set('X-Client-Version', '41f6ac210')
+            .set('X-PostHog-Event-Id', clicks[index])
+            .set('X-PostHog-Exposure-Id', exposureId)
+            .query({ expected_revision: index })
+            .send({ state, operation_id: operation })
+            .expect(200);
+        const saved = await send();
+        expect(saved.body.feedback).toEqual({ state, revision: index + 1 });
+        expect((await send()).body.changed).toBe(false);
+      }
+      const rows = await db.query(
+        'SELECT state, event_uuid, event_context FROM answer_feedback_operations WHERE message_id = $1 ORDER BY revision',
+        [a.id],
+      );
+      expect(rows).toEqual(
+        states.map((state, index) => ({
+          state,
+          event_uuid: expect.any(String),
+          event_context: {
+            platform: 'web',
+            appVersion: '41f6ac210',
+            exposureId,
+            eventId: clicks[index],
+          },
+        })),
+      );
+    } finally {
+      config.set('OBB_PRO_URL', original);
+    }
   });
 
   it('fences older writes without rejecting a replay or losing a cancellation', async () => {

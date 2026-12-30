@@ -120,6 +120,27 @@ describe('Private answer feedback', () => {
     expect(saved.updatedAt).toEqual(conversation.updatedAt);
   });
 
+  it('fences older writes without rejecting a replay or losing a cancellation', async () => {
+    const a = await answer();
+    const url = `${base}/messages/${a.id}/feedback`;
+    const save = (state: string, revision: number, operation = randomUUID()) =>
+      client
+        .put(url)
+        .query({ expected_revision: revision })
+        .send({ state, operation_id: operation });
+    const operation = randomUUID();
+    await save('dislike', 0, operation).expect(200);
+    const late = await save('like', 0).expect(409);
+    expect(late.body.feedback).toEqual({ state: 'dislike', revision: 1 });
+    await save('none', 1).expect(200);
+    await save('dislike', 1).expect(409);
+    const replay = await save('dislike', 0, operation).expect(200);
+    expect(replay.body).toMatchObject({
+      changed: false,
+      feedback: { state: 'none', revision: 2 },
+    });
+  });
+
   it('serializes simultaneous taps and deduplicates concurrent retries', async () => {
     const a = await answer();
     const operation = randomUUID();

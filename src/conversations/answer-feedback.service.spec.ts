@@ -37,7 +37,7 @@ function setup(proUrl = 'test', previous = 'none') {
     previous_state: previous,
     created_at: new Date(),
   };
-  return { vote, authorize, query, operation };
+  return { vote, authorize, query, operation, service };
 }
 
 it('writes the vote and attribution in one insert, without exposing them in the response', async () => {
@@ -88,4 +88,26 @@ it('rejects unauthorized feedback before any writes', async () => {
   authorize.mockRejectedValueOnce(new Error('denied'));
   await expect(vote(click)).rejects.toThrow('denied');
   expect(query).not.toHaveBeenCalled();
+});
+
+it('refuses a late write but still returns the original receipt for a retry', async () => {
+  const { query, operation, service } = setup('test', 'dislike');
+  const stale = () =>
+    service.save('ns', 'chat', userId, messageId, input, click, 0);
+  query.mockResolvedValueOnce([]);
+  await expect(stale()).rejects.toMatchObject({
+    status: 409,
+    data: { feedback: { state: 'dislike', revision: 1 } },
+  });
+  expect(query.mock.calls.some(([sql]) => sql.includes('INSERT'))).toBe(false);
+  query
+    .mockResolvedValueOnce([{ id: messageId, content: 'answer' }])
+    .mockResolvedValueOnce([{ state: 'dislike', revision: 2 }])
+    .mockResolvedValueOnce([operation]);
+  await expect(stale()).resolves.toMatchObject({
+    changed: false,
+    feedback: { state: 'dislike', revision: 2 },
+    saved_at: operation.created_at.toISOString(),
+  });
+  expect(query.mock.calls.some(([sql]) => sql.includes('INSERT'))).toBe(false);
 });

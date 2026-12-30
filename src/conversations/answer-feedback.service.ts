@@ -125,6 +125,7 @@ export class AnswerFeedbackService {
     messageId: string,
     input: AnswerFeedbackRequestDto,
     context?: AnswerFeedbackContext,
+    expectedRevision?: number,
   ): Promise<AnswerFeedbackResponseDto> {
     await this.conversations.findOneForUserInNamespace(
       conversationId,
@@ -156,7 +157,11 @@ export class AnswerFeedbackService {
          WHERE message_id = $1 AND user_id = $2 ORDER BY revision DESC LIMIT 1`,
         [messageId, userId],
       );
-      const revision = (current?.revision ?? 0) + 1;
+      const baseRevision = current?.revision ?? 0;
+      const revision = baseRevision + 1;
+      // A replay can have an old revision, but must still return its receipt.
+      const stale =
+        expectedRevision !== undefined && expectedRevision !== baseRevision;
       const previous = current?.state ?? 'none';
       // Store delivery metadata on the receipt itself, so a replay cannot
       // lose the original attribution or schedule a second event.
@@ -166,25 +171,27 @@ export class AnswerFeedbackService {
         this.config.get<string>('OBB_PRO_URL')
           ? context
           : null;
-      const [created] = await tx.query<Operation[]>(
-        `INSERT INTO answer_feedback_operations
-           (user_id, operation_id, message_id, previous_state, state, revision, created_at,
-            event_context, event_uuid, next_attempt_at)
-         VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp(), $7::jsonb,
-                 CASE WHEN $7 IS NOT NULL THEN gen_random_uuid() END,
-                 CASE WHEN $7 IS NOT NULL THEN now() END)
-         ON CONFLICT (user_id, operation_id) DO NOTHING
-         RETURNING message_id, previous_state, state, created_at`,
-        [
-          userId,
-          input.operation_id,
-          messageId,
-          previous,
-          input.state,
-          revision,
-          event,
-        ],
-      );
+      const [created] = stale
+        ? []
+        : await tx.query<Operation[]>(
+            `INSERT INTO answer_feedback_operations
+               (user_id, operation_id, message_id, previous_state, state, revision, created_at,
+                event_context, event_uuid, next_attempt_at)
+             VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp(), $7::jsonb,
+                     CASE WHEN $7 IS NOT NULL THEN gen_random_uuid() END,
+                     CASE WHEN $7 IS NOT NULL THEN now() END)
+             ON CONFLICT (user_id, operation_id) DO NOTHING
+             RETURNING message_id, previous_state, state, created_at`,
+            [
+              userId,
+              input.operation_id,
+              messageId,
+              previous,
+              input.state,
+              revision,
+              event,
+            ],
+          );
       const operation =
         created ??
         (
@@ -194,6 +201,14 @@ export class AnswerFeedbackService {
             [userId, input.operation_id],
           )
         )[0];
+      if (stale && !operation) {
+        throw new AppException(
+          this.i18n.t('conversation.errors.feedbackStale'),
+          'ANSWER_FEEDBACK_STALE',
+          HttpStatus.CONFLICT,
+          { feedback: { state: previous, revision: baseRevision } },
+        );
+      }
       if (
         operation?.message_id !== answer.id ||
         operation.state !== input.state

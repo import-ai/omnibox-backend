@@ -7,6 +7,7 @@ import {
   Get,
   Headers,
   Param,
+  ParseIntPipe,
   ParseUUIDPipe,
   Patch,
   Post,
@@ -88,6 +89,8 @@ export class ConversationsController {
     @UserId() userId: string,
     @Body() input: AnswerFeedbackRequestDto,
     @Headers() headers?: IncomingHttpHeaders,
+    @Query('expected_revision', new ParseIntPipe({ optional: true }))
+    expectedRevision?: number,
   ) {
     return this.feedback.save(
       namespaceId,
@@ -96,6 +99,7 @@ export class ConversationsController {
       messageId,
       input,
       answerFeedbackContext(headers),
+      expectedRevision,
     );
   }
 

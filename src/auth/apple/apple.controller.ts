@@ -43,6 +43,7 @@ export class AppleController extends SocialController {
       id_token: string;
       state: string;
       user?: { name?: { firstName: string; lastName: string }; email?: string };
+      registration_attempt_id?: string;
       lang?: string;
     },
   ) {
@@ -54,6 +55,7 @@ export class AppleController extends SocialController {
       body.user,
       userId,
       body.lang,
+      body.registration_attempt_id,
     );
 
     if (loginData && loginData.access_token) {

@@ -38,7 +38,13 @@ export class GoogleController extends SocialController {
   async handleCallback(
     @Req() req: Request,
     @Res() res: Response,
-    @Body() body: { code: string; state: string; lang?: string },
+    @Body()
+    body: {
+      code: string;
+      state: string;
+      registration_attempt_id?: string;
+      lang?: string;
+    },
   ) {
     const userId = this.findUserId(req.headers.authorization);
 
@@ -47,6 +53,7 @@ export class GoogleController extends SocialController {
       body.state,
       userId,
       body.lang,
+      body.registration_attempt_id,
     );
 
     if (loginData && loginData.access_token) {

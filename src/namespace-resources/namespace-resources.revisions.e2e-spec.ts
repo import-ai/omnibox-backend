@@ -360,14 +360,19 @@ describe('Resource revisions (e2e)', () => {
   });
 
   it.each([
-    [NamespaceTier.BASIC, 3],
-    [NamespaceTier.PREMIUM, 100],
+    [NamespaceTier.FREE, 1],
+    [NamespaceTier.GO, 3],
+    [NamespaceTier.PRO, 100],
+    [NamespaceTier.MAX, 100],
   ] as const)(
     'retains %s history within its limit of %i plus the current version',
     async (tier, limit) => {
-      jest
-        .spyOn(client.app.get(NamespacesQuotaService), 'getNamespaceTier')
-        .mockResolvedValue(tier);
+      const quotaService = client.app.get(NamespacesQuotaService);
+      jest.spyOn(quotaService, 'isProConfigured').mockReturnValue(true);
+      jest.spyOn(quotaService, 'getNamespaceUsage').mockResolvedValue({
+        tier,
+        versionHistoryLimit: limit,
+      } as any);
       const resource = await createDoc(uniqueName('Retention'), 'Original');
       const repo = client.app.get(DataSource).getRepository(ResourceRevision);
       let originalId: string | undefined;
@@ -399,9 +404,14 @@ describe('Resource revisions (e2e)', () => {
   );
 
   it('enforces a downgraded limit on old links before the next save prunes history', async () => {
-    const tier = jest
-      .spyOn(client.app.get(NamespacesQuotaService), 'getNamespaceTier')
-      .mockResolvedValue(NamespaceTier.PREMIUM);
+    const quotaService = client.app.get(NamespacesQuotaService);
+    jest.spyOn(quotaService, 'isProConfigured').mockReturnValue(true);
+    const usage = jest
+      .spyOn(quotaService, 'getNamespaceUsage')
+      .mockResolvedValue({
+        tier: NamespaceTier.PRO,
+        versionHistoryLimit: 100,
+      } as any);
     const resource = await createDoc(uniqueName('Downgrade'), 'Original');
     const repo = client.app.get(DataSource).getRepository(ResourceRevision);
     let originalId: string | undefined;
@@ -417,7 +427,10 @@ describe('Resource revisions (e2e)', () => {
         originalId = (await repo.findOneByOrFail({ resourceId: resource.id }))
           .id;
     }
-    tier.mockResolvedValue(NamespaceTier.BASIC);
+    usage.mockResolvedValue({
+      tier: NamespaceTier.GO,
+      versionHistoryLimit: 3,
+    } as any);
     expect(await repo.countBy({ resourceId: resource.id })).toBe(5);
     const response = await listRevisions(resource.id).expect(HttpStatus.OK);
     expect(response.body).toHaveLength(4);
@@ -457,8 +470,10 @@ describe('Resource revisions (e2e)', () => {
       .expect(HttpStatus.OK);
     expect(current.body.content).toBe('Second');
     const before = await listRevisions(resource.id).expect(HttpStatus.OK);
+    const quotaService = client.app.get(NamespacesQuotaService);
+    jest.spyOn(quotaService, 'isProConfigured').mockReturnValue(true);
     jest
-      .spyOn(client.app.get(NamespacesQuotaService), 'getNamespaceTier')
+      .spyOn(quotaService, 'getNamespaceUsage')
       .mockRejectedValue(new Error('Unavailable'));
     await expect(
       service.updateResource(client.namespace.id, resource.id, client.user.id, {
@@ -689,8 +704,11 @@ describe('Resource revisions (e2e)', () => {
         parentId: client.namespace.root_resource_id,
       })
       .expect(201);
-    const tier = jest
-      .spyOn(client.app.get(NamespacesQuotaService), 'getNamespaceTier')
+    const quotaService = client.app.get(NamespacesQuotaService);
+    jest.spyOn(quotaService, 'isProConfigured').mockReturnValue(true);
+    jest.spyOn(quotaService, 'isNamespaceReadonly').mockResolvedValue(false);
+    const usage = jest
+      .spyOn(quotaService, 'getNamespaceUsage')
       .mockRejectedValue(new Error('Unavailable'));
     await client
       .patch(
@@ -698,7 +716,7 @@ describe('Resource revisions (e2e)', () => {
       )
       .send({ name: uniqueName('Renamed folder') })
       .expect(200);
-    expect(tier).not.toHaveBeenCalled();
+    expect(usage).not.toHaveBeenCalled();
   });
   it('archives v1 when creating and editing a resource in the same transaction', async () => {
     const service = client.app.get(ResourcesService);

@@ -6,6 +6,10 @@
     "notFound": "Smart folder not found"
   },
   "tiers": {
+    "free": "Free",
+    "go": "Go",
+    "pro": "Pro",
+    "max": "Max",
     "basic": "basic",
     "premium": "premium"
   }

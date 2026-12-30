@@ -74,6 +74,7 @@ export interface MessageAttrs {
   composer?: Record<string, any>;
   tool_call?: Record<string, any>;
   usage?: Record<string, any>;
+  edition?: string;
   stream_event_id?: string;
 }
 

@@ -12,6 +12,7 @@ import {
   APIKeyPermissionType,
 } from 'omniboxd/api-key/api-key.entity';
 import { APIKey, APIKeyAuth } from 'omniboxd/auth/decorators';
+import { SkipOpenAPIQuota } from 'omniboxd/open-api/open-api-quota.decorator';
 import { CreateTagRequestDto } from 'omniboxd/tag/dto/create-tag-request.dto';
 import { OpenListTagsRequestDto } from 'omniboxd/tag/dto/open-list-tags-request.dto';
 import { TagDto } from 'omniboxd/tag/dto/tag.dto';
@@ -24,6 +25,7 @@ export class OpenTagController {
   constructor(private readonly openTagService: OpenTagService) {}
 
   @Post()
+  @SkipOpenAPIQuota()
   @APIKeyAuth({
     permissions: [
       {

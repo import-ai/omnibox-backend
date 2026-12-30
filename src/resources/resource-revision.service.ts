@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { isUUID } from 'class-validator';
-import { NamespaceTier } from 'omniboxd/namespaces/dto/namespace-tier.enum';
 import { resolveMemberDisplayNames } from 'omniboxd/namespaces/member-display-names';
 import { NamespacesQuotaService } from 'omniboxd/namespaces/namespaces-quota.service';
 import {
@@ -57,9 +56,12 @@ export class ResourceRevisionService {
         });
       if (resource && !isContentResourceType(resource.resourceType)) return 0;
     }
-    const tier =
-      await this.namespacesQuotaService.getNamespaceTier(namespaceId);
-    return tier === NamespaceTier.PREMIUM ? 100 : 3;
+    if (!this.namespacesQuotaService.isProConfigured()) {
+      return 3;
+    }
+    const usage =
+      await this.namespacesQuotaService.getNamespaceUsage(namespaceId);
+    return usage.versionHistoryLimit;
   }
 
   async archive(

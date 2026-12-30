@@ -1,5 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
+import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { NamespaceResourcesService } from 'omniboxd/namespace-resources/namespace-resources.service';
+import { normalizeNamespaceTier } from 'omniboxd/namespaces/dto/namespace-tier.enum';
+import { NamespacesQuotaService } from 'omniboxd/namespaces/namespaces-quota.service';
 import { buildContentSnippet } from 'omniboxd/resources/content-snippet.util';
 import {
   isReadOnlyResourceType,
@@ -43,6 +46,7 @@ export class SearchResourceFilterService {
     private readonly tagService: TagService,
     private readonly smartFoldersRuleService: SmartFoldersRuleService,
     private readonly smartFoldersMatcherService: SmartFoldersMatcherService,
+    private readonly namespacesQuotaService: NamespacesQuotaService,
   ) {}
 
   normalizeOptions(options?: SearchFilterOptions): SearchFilterOptions {
@@ -52,6 +56,30 @@ export class SearchResourceFilterService {
         options?.conditions || [],
       ),
     };
+  }
+
+  async assertConditionLimit(
+    namespaceId: string,
+    conditions?: SmartFolderCondition[],
+  ): Promise<void> {
+    if (!conditions || conditions.length <= 0) {
+      return;
+    }
+    if (!this.namespacesQuotaService.isProConfigured()) {
+      return;
+    }
+    const usage =
+      await this.namespacesQuotaService.getNamespaceUsage(namespaceId);
+    const limit = usage.searchRuleLimit;
+    if (limit > 0 && conditions.length > limit) {
+      const tier = normalizeNamespaceTier(usage.tier);
+      throw new AppException(
+        `Search filter condition limit exceeded: received ${conditions.length}, maximum allowed is ${limit}`,
+        'SEARCH_CONDITION_LIMIT_EXCEEDED',
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        { limit, tier },
+      );
+    }
   }
 
   async getMatchedResourceIds(

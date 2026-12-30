@@ -93,17 +93,43 @@ describe('NamespacesQuotaService', () => {
     expect(usage.premium).toBeUndefined();
   });
 
-  it('returns basic when the pro backend is not configured', async () => {
+  it('returns free when the pro backend is not configured', async () => {
     const service = new NamespacesQuotaService({
       get: jest.fn().mockReturnValue(undefined),
     } as unknown as ConfigService);
 
+    expect(service.isProConfigured()).toBe(false);
     await expect(service.getNamespaceTier('namespace-id')).resolves.toBe(
-      NamespaceTier.BASIC,
+      NamespaceTier.FREE,
     );
   });
 
-  it('returns the tier from the existing pro namespace endpoint', async () => {
+  it('delegates usage and tier to localUsageProvider when injected', async () => {
+    const localUsageProvider = {
+      getNamespaceUsage: jest.fn().mockResolvedValue({
+        tier: NamespaceTier.PRO,
+        openApiQpsLimit: 3,
+        openApiRequestsPer24h: 1000,
+      }),
+    };
+    const service = new NamespacesQuotaService(
+      { get: jest.fn().mockReturnValue(undefined) } as unknown as ConfigService,
+      localUsageProvider as any,
+    );
+
+    expect(service.isProConfigured()).toBe(true);
+    await expect(service.getNamespaceTier('namespace-id')).resolves.toBe(
+      NamespaceTier.PRO,
+    );
+    await expect(
+      service.getNamespaceUsage('namespace-id'),
+    ).resolves.toMatchObject({
+      tier: NamespaceTier.PRO,
+      openApiQpsLimit: 3,
+    });
+  });
+
+  it('returns the normalized tier from the existing pro namespace endpoint', async () => {
     const service = createService();
     jest.spyOn(global, 'fetch').mockResolvedValue({
       ok: true,
@@ -120,7 +146,7 @@ describe('NamespacesQuotaService', () => {
     } as Response);
 
     await expect(service.getNamespaceTier('namespace-id')).resolves.toBe(
-      NamespaceTier.PREMIUM,
+      NamespaceTier.PRO,
     );
     expect(fetch).toHaveBeenCalledWith(
       'https://pro.example.com/internal/api/v1/pro-namespaces?namespace_ids=namespace-id',
@@ -171,7 +197,7 @@ describe('NamespacesQuotaService', () => {
     expect(recordException).toHaveBeenCalledWith(error);
   });
 
-  it('returns basic when the pro backend returns the basic tier', async () => {
+  it('normalizes basic to free when the pro backend returns legacy basic tier', async () => {
     const service = createService();
     jest.spyOn(global, 'fetch').mockResolvedValue({
       ok: true,
@@ -188,7 +214,7 @@ describe('NamespacesQuotaService', () => {
     } as Response);
 
     await expect(service.getNamespaceTier('namespace-id')).resolves.toBe(
-      NamespaceTier.BASIC,
+      NamespaceTier.FREE,
     );
   });
 });

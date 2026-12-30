@@ -145,7 +145,7 @@ describe('OpenAPIQuotaService', () => {
     });
   });
 
-  it('rejects requests when redis quota script returns denied', async () => {
+  it('rejects requests when redis quota script returns denied with Retry-After and reset metadata', async () => {
     const redisClient = {
       isOpen: false,
       connect: jest.fn(),
@@ -158,11 +158,44 @@ describe('OpenAPIQuotaService', () => {
       },
       2,
     );
+    const response = { setHeader: jest.fn() };
 
     await expect(
-      service.assertAndConsume('namespace-id'),
+      service.assertAndConsume('namespace-id', undefined, response),
     ).rejects.toMatchObject({
       code: 'OPEN_API_REQUESTS_PER_24H_EXCEEDED',
+      status: 429,
+      data: {
+        limit: 2,
+        used: 2,
+        retry_after_seconds: 86000,
+      },
     });
+    expect(response.setHeader).toHaveBeenCalledWith('Retry-After', '86000');
+  });
+
+  it('rejects QPS overflow with 429 and Retry-After: 1', async () => {
+    const redisClient = {
+      isOpen: false,
+      connect: jest.fn(),
+      eval: jest.fn().mockResolvedValue([0, 3, 500]),
+    };
+    (createClient as jest.Mock).mockReturnValue(redisClient);
+    const service = createService(
+      {
+        OBB_REDIS_URL: 'redis://localhost:6379',
+      },
+      1000,
+    );
+    const response = { setHeader: jest.fn() };
+
+    await expect(
+      service.assertQpsLimit('namespace-id', 3, response),
+    ).rejects.toMatchObject({
+      code: 'OPEN_API_QPS_LIMIT_EXCEEDED',
+      status: 429,
+      data: { limit_per_second: 3 },
+    });
+    expect(response.setHeader).toHaveBeenCalledWith('Retry-After', '1');
   });
 });

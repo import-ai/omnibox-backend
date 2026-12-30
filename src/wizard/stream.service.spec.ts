@@ -731,8 +731,11 @@ describe('StreamService visible resource expansion gating', () => {
     expect(createAgentStream.mock.calls[0][5]).toBeUndefined();
   });
 
-  it('does not expand a share turn a second time', async () => {
-    const resolveAgentTarget = jest.fn();
+  it('resolves target on a share turn without expanding visible resources a second time', async () => {
+    const resolveAgentTarget = jest.fn().mockResolvedValue({
+      baseUrl: 'http://wizard-core',
+      target: 'core',
+    });
     const createAgentStream = jest.fn().mockResolvedValue(wizardResponse());
     const getVisibleResources = jest.fn();
     const sharedResourcesService = {
@@ -787,7 +790,10 @@ describe('StreamService visible resource expansion gating', () => {
       observable.subscribe({ complete: resolve, error: resolve }),
     );
 
-    expect(resolveAgentTarget).not.toHaveBeenCalled();
+    expect(resolveAgentTarget).toHaveBeenCalledWith(
+      'namespace-id',
+      expect.objectContaining({ share_id: 'share-id' }),
+    );
     expect(getVisibleResources).not.toHaveBeenCalled();
     expect(sharedResourcesService.getSharedResourceChildren).toHaveBeenCalled();
     expect(createAgentStream.mock.calls[0][2].tools).toEqual([

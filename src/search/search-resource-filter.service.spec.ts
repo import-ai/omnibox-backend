@@ -62,15 +62,24 @@ describe('SearchResourceFilterService', () => {
     const ruleService = {
       normalize: jest.fn((conditions) => conditions),
     };
+    const namespacesQuotaService = {
+      isProConfigured: jest.fn().mockReturnValue(false),
+      getNamespaceUsage: jest.fn().mockResolvedValue({
+        tier: 'free',
+        searchRuleLimit: 3,
+      }),
+    };
     const service = new SearchResourceFilterService(
       namespaceResourcesService as any,
       resourcesService as any,
       tagService as any,
       ruleService as any,
       new SmartFoldersMatcherService(),
+      namespacesQuotaService as any,
     );
 
     return {
+      namespacesQuotaService,
       resourcesService,
       ruleService,
       service,
@@ -139,12 +148,20 @@ describe('SearchResourceFilterService', () => {
         .mockResolvedValue([{ id: 'tag-id', name: 'Roadmap' }]),
     };
     const ruleService = { normalize: jest.fn((conditions) => conditions) };
+    const namespacesQuotaService = {
+      isProConfigured: jest.fn().mockReturnValue(false),
+      getNamespaceUsage: jest.fn().mockResolvedValue({
+        tier: 'free',
+        searchRuleLimit: 3,
+      }),
+    };
     const service = new SearchResourceFilterService(
       namespaceResourcesService as any,
       resourcesService as any,
       tagService as any,
       ruleService as any,
       new SmartFoldersMatcherService(),
+      namespacesQuotaService as any,
     );
 
     return { service };
@@ -492,5 +509,46 @@ describe('SearchResourceFilterService', () => {
     expect(result).toHaveLength(1);
     expect((result[0] as any).content).toBe(body.slice(0, 100));
     expect((result[0] as any).content.length).toBe(100);
+  });
+
+  it('enforces search condition limits based on tier when pro is configured', async () => {
+    const { service, namespacesQuotaService } = createService();
+    namespacesQuotaService.isProConfigured.mockReturnValue(true);
+    namespacesQuotaService.getNamespaceUsage.mockResolvedValue({
+      tier: 'free',
+      searchRuleLimit: 3,
+    });
+    const makeConditions = (count: number) =>
+      Array.from({ length: count }, (_, idx) => ({
+        field: SmartFolderField.TITLE,
+        operator: SmartFolderOperator.CONTAINS,
+        value: `v-${idx}`,
+      }));
+
+    await expect(
+      service.assertConditionLimit(namespaceId, makeConditions(3)),
+    ).resolves.toBeUndefined();
+    await expect(
+      service.assertConditionLimit(namespaceId, makeConditions(4)),
+    ).rejects.toMatchObject({
+      code: 'SEARCH_CONDITION_LIMIT_EXCEEDED',
+      status: 422,
+      data: { limit: 3, tier: 'free' },
+    });
+
+    namespacesQuotaService.getNamespaceUsage.mockResolvedValue({
+      tier: 'pro',
+      searchRuleLimit: 10,
+    });
+    await expect(
+      service.assertConditionLimit(namespaceId, makeConditions(10)),
+    ).resolves.toBeUndefined();
+    await expect(
+      service.assertConditionLimit(namespaceId, makeConditions(11)),
+    ).rejects.toMatchObject({
+      code: 'SEARCH_CONDITION_LIMIT_EXCEEDED',
+      status: 422,
+      data: { limit: 10, tier: 'pro' },
+    });
   });
 });

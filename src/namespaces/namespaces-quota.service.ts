@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { trace } from '@opentelemetry/api';
 import { plainToInstance } from 'class-transformer';
@@ -6,8 +6,19 @@ import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import type { PreCheckResult } from 'omniboxd/namespace-resources/dto/retry-resource.dto';
 import { getActiveTraceHeaders } from 'omniboxd/tracing/trace-headers';
 
-import { NamespaceTier } from './dto/namespace-tier.enum';
+import {
+  NamespaceTier,
+  normalizeNamespaceTier,
+} from './dto/namespace-tier.enum';
 import { NamespaceUsageDto } from './dto/namespace-usage.dto';
+
+export const LOCAL_NAMESPACE_USAGE_PROVIDER = Symbol(
+  'LOCAL_NAMESPACE_USAGE_PROVIDER',
+);
+
+export interface LocalNamespaceUsageProvider {
+  getNamespaceUsage(namespaceId: string): Promise<NamespaceUsageDto>;
+}
 
 interface ProNamespaceInfo {
   namespace_id: string;
@@ -19,8 +30,17 @@ interface ProNamespaceInfo {
 export class NamespacesQuotaService {
   private readonly proUrl: string | undefined;
 
-  constructor(private readonly configService: ConfigService) {
+  constructor(
+    private readonly configService: ConfigService,
+    @Optional()
+    @Inject(LOCAL_NAMESPACE_USAGE_PROVIDER)
+    private readonly localUsageProvider?: LocalNamespaceUsageProvider,
+  ) {
     this.proUrl = this.configService.get<string>('OBB_PRO_URL');
+  }
+
+  isProConfigured(): boolean {
+    return Boolean(this.localUsageProvider || this.proUrl);
   }
 
   async preCheckUsage(
@@ -59,6 +79,9 @@ export class NamespacesQuotaService {
     }
   }
   async getNamespaceUsage(namespaceId: string): Promise<NamespaceUsageDto> {
+    if (this.localUsageProvider) {
+      return await this.localUsageProvider.getNamespaceUsage(namespaceId);
+    }
     if (!this.proUrl) {
       return new NamespaceUsageDto();
     }
@@ -106,11 +129,16 @@ export class NamespacesQuotaService {
   }
 
   async getNamespaceTier(namespaceId: string): Promise<NamespaceTier> {
+    if (this.localUsageProvider) {
+      const usage =
+        await this.localUsageProvider.getNamespaceUsage(namespaceId);
+      return normalizeNamespaceTier(usage.tier);
+    }
     if (!this.proUrl) {
-      return NamespaceTier.BASIC;
+      return NamespaceTier.FREE;
     }
     const namespaces = await this.batchGetNamespaceInfos([namespaceId]);
-    return namespaces[0].tier;
+    return normalizeNamespaceTier(namespaces[0]?.tier);
   }
 
   private async batchGetNamespaceInfos(
@@ -141,7 +169,10 @@ export class NamespacesQuotaService {
       const data = (await response.json()) as {
         namespaces: ProNamespaceInfo[];
       };
-      return data.namespaces;
+      return data.namespaces.map((item) => ({
+        ...item,
+        tier: normalizeNamespaceTier(item.tier),
+      }));
     } catch (error) {
       if (error instanceof Error) {
         trace.getActiveSpan()?.recordException(error);

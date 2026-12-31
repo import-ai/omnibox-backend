@@ -2,6 +2,11 @@ import { ConfigService } from '@nestjs/config';
 import { GoogleService } from 'omniboxd/auth/google/google.service';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { fetchWithRetry } from 'omniboxd/utils/fetch-with-retry';
+import {
+  attempt,
+  checkRegistrationRecovery,
+  registrationFixture,
+} from 'test/web-registration-fixture';
 
 jest.mock('omniboxd/utils/fetch-with-retry', () => ({
   fetchWithRetry: jest.fn(),
@@ -231,7 +236,7 @@ describe('GoogleService', () => {
     });
   });
 
-  it('records the personal namespace on a new web sign-up', async () => {
+  function webCallback() {
     const config = {
       OBB_GOOGLE_CLIENT_ID: 'web-client',
       OBB_GOOGLE_CLIENT_SECRET: 'web-secret',
@@ -245,6 +250,7 @@ describe('GoogleService', () => {
     const jwtService = { sign: jest.fn().mockReturnValue('jwt-1') };
     const userService = {
       findByLoginId: jest.fn().mockResolvedValue(null),
+      bindingExistUser: jest.fn(),
       findByEmail: jest.fn().mockResolvedValue(null),
       createUserBinding: jest.fn().mockResolvedValue({
         id: 'user-1',
@@ -257,13 +263,7 @@ describe('GoogleService', () => {
     };
     const manager = { transaction: jest.fn(), update: jest.fn() };
     manager.transaction.mockImplementation((callback) => callback(manager));
-    const socialService = {
-      getState: jest.fn().mockResolvedValue({
-        redirectUrl: 'https://omnibox.pro/callback',
-      }),
-      updateState: jest.fn().mockResolvedValue(undefined),
-      getValidUsername: jest.fn().mockResolvedValue('alice'),
-    };
+    const { cache, socialService } = registrationFixture();
     const service = new GoogleService(
       configService,
       jwtService as never,
@@ -273,67 +273,84 @@ describe('GoogleService', () => {
       { t: (key: string) => key } as never,
       socialService as never,
     );
-    jest
-      .mocked(fetchWithRetry)
-      .mockResolvedValueOnce(
-        Response.json({ id_token: 'id-token', access_token: 'access-token' }),
-      )
-      .mockResolvedValueOnce(
-        Response.json({ sub: 'google-sub', email: 'alice@example.com' }),
+    const callback = (userId = '', attemptId?: string) => {
+      jest
+        .mocked(fetchWithRetry)
+        .mockResolvedValueOnce(
+          Response.json({ id_token: 'id-token', access_token: 'access-token' }),
+        )
+        .mockResolvedValueOnce(
+          Response.json({ sub: 'google-sub', email: 'alice@example.com' }),
+        );
+      return service.handleCallback(
+        'code-1',
+        'state-1',
+        userId,
+        'zh',
+        attemptId,
       );
+    };
+    return { callback, manager, userService, socialService, cache };
+  }
 
-    await expect(
-      service.handleCallback('code-1', 'state-1', '', 'zh'),
-    ).resolves.toMatchObject({ id: 'user-1' });
+  it('marks only the first web sign-up as new and caches the same result', async () => {
+    const { callback, manager, userService, socialService } = webCallback();
+    const result = await callback();
+    expect(result).toMatchObject({
+      id: 'user-1',
+      access_token: 'jwt-1',
+      is_new_user: true,
+      redirectUrl: 'https://omnibox.pro/callback',
+    });
+    expect(socialService.updateState).toHaveBeenCalledWith(
+      'state-1',
+      expect.objectContaining({ userInfo: result }),
+    );
     expect(manager.update).toHaveBeenCalledWith(expect.anything(), 'user-1', {
       registrationNamespaceId: 'ns-1',
     });
+
+    userService.findByLoginId.mockResolvedValue({
+      id: 'user-1',
+      username: 'alice',
+    });
+    await expect(callback()).resolves.toMatchObject({
+      id: 'user-1',
+      is_new_user: false,
+    });
+    expect(userService.createUserBinding).toHaveBeenCalledTimes(1);
+    expect(manager.update).toHaveBeenCalledTimes(1);
   });
 
-  it('does not record a namespace for an existing web user', async () => {
-    const config = {
-      OBB_GOOGLE_CLIENT_ID: 'web-client',
-      OBB_GOOGLE_CLIENT_SECRET: 'web-secret',
-      OBB_GOOGLE_REDIRECT_URI: 'https://omnibox.pro/callback',
-    };
-    const configService = {
-      get: jest.fn((key: string, fallback?: string) => config[key] ?? fallback),
-    } as unknown as ConfigService;
-    const userService = {
-      findByLoginId: jest.fn().mockResolvedValue({
-        id: 'user-old',
-        username: 'old',
-      }),
-    };
-    const manager = { transaction: jest.fn(), update: jest.fn() };
-    manager.transaction.mockImplementation((callback) => callback(manager));
-    const socialService = {
-      getState: jest.fn().mockResolvedValue({
-        redirectUrl: 'https://omnibox.pro/callback',
-      }),
-      updateState: jest.fn().mockResolvedValue(undefined),
-    };
-    const service = new GoogleService(
-      configService,
-      { sign: jest.fn().mockReturnValue('jwt-1') } as never,
-      userService as never,
-      {} as never,
-      { manager } as never,
-      { t: (key: string) => key } as never,
-      socialService as never,
-    );
-    jest
-      .mocked(fetchWithRetry)
-      .mockResolvedValueOnce(
-        Response.json({ id_token: 'id-token', access_token: 'access-token' }),
-      )
-      .mockResolvedValueOnce(
-        Response.json({ sub: 'google-sub', email: 'alice@example.com' }),
+  checkRegistrationRecovery('google', webCallback);
+
+  it.each([
+    ['existing login', false, true],
+    ['email match', false, false],
+    ['first binding', true, false],
+    ['repeated binding', true, true],
+  ] as const)(
+    'does not count %s as a web sign-up',
+    async (_scenario, binding, bound) => {
+      const { callback, manager, userService, socialService } = webCallback();
+      const existing = { id: 'user-old', username: 'old' };
+      if (bound) userService.findByLoginId.mockResolvedValue(existing);
+      if (!binding && !bound)
+        userService.findByEmail.mockResolvedValue(existing);
+      userService.bindingExistUser.mockResolvedValue(existing);
+      const result = await callback(binding ? existing.id : '', attempt);
+      expect(result).not.toHaveProperty('registration_recovery_id');
+      expect(result).toMatchObject({
+        id: existing.id,
+        is_new_user: false,
+        ...(binding ? { isBinding: true } : {}),
+      });
+      expect(socialService.updateState).toHaveBeenCalledWith(
+        'state-1',
+        expect.objectContaining({ userInfo: result }),
       );
-
-    await expect(
-      service.handleCallback('code-1', 'state-1', '', 'zh'),
-    ).resolves.toMatchObject({ id: 'user-old' });
-    expect(manager.update).not.toHaveBeenCalled();
-  });
+      expect(userService.createUserBinding).not.toHaveBeenCalled();
+      expect(manager.update).not.toHaveBeenCalled();
+    },
+  );
 });

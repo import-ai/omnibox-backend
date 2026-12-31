@@ -2,6 +2,7 @@ import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { I18nService } from 'nestjs-i18n';
+import type { WebSocialLoginResponseDto } from 'omniboxd/auth/dto/web-social-login-response.dto';
 import { SocialService } from 'omniboxd/auth/social.service';
 import { AppException } from 'omniboxd/common/exceptions/app.exception';
 import { NamespacesService } from 'omniboxd/namespaces/namespaces.service';
@@ -115,7 +116,8 @@ export class GoogleService {
     state: string,
     userId: string,
     lang?: string,
-  ): Promise<any> {
+    attemptId?: string,
+  ): Promise<WebSocialLoginResponseDto> {
     const stateInfo = await this.socialService.getState(state);
     if (!stateInfo) {
       const message = this.i18n.t('auth.errors.invalidStateIdentifier');
@@ -213,6 +215,7 @@ export class GoogleService {
           );
         }
         const returnValue = {
+          is_new_user: false,
           isBinding: true,
           id: googleUser.id,
           access_token: this.jwtService.sign({
@@ -232,6 +235,7 @@ export class GoogleService {
         metadata: userData,
       });
       const returnValue = {
+        is_new_user: false,
         isBinding: true,
         id: existingUser.id,
         access_token: this.jwtService.sign({
@@ -248,6 +252,12 @@ export class GoogleService {
     const existingUser = await this.userService.findByLoginId(userData.sub);
     if (existingUser) {
       const returnValue = {
+        is_new_user: false,
+        ...(await this.socialService.recoverWebRegistration(
+          'google',
+          existingUser.id,
+          attemptId,
+        )),
         id: existingUser.id,
         access_token: this.jwtService.sign({
           sub: existingUser.id,
@@ -269,6 +279,7 @@ export class GoogleService {
         metadata: userData,
       });
       const returnValue = {
+        is_new_user: false,
         id: existingUser.id,
         access_token: this.jwtService.sign({
           sub: existingUser.id,
@@ -321,7 +332,13 @@ export class GoogleService {
         registrationNamespaceId: namespace.id,
       });
 
+      await this.socialService.rememberWebRegistration(
+        'google',
+        googleUser.id,
+        attemptId,
+      );
       const returnValue = {
+        is_new_user: true,
         id: googleUser.id,
         access_token: this.jwtService.sign({
           sub: googleUser.id,

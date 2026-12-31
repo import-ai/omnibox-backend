@@ -1,9 +1,11 @@
 import { HttpStatus } from '@nestjs/common';
 import { APIKeyPermissionType } from 'omniboxd/api-key/api-key.entity';
 import { NamespaceRole } from 'omniboxd/namespaces/entities/namespace-member.entity';
+import { UserBinding } from 'omniboxd/user/entities/user-binding.entity';
 import { UserService } from 'omniboxd/user/user.service';
 import { ALLOWED_EMAIL_DOMAINS } from 'omniboxd/utils/email-validation';
 import { TestClient } from 'test/test-client';
+import { DataSource } from 'typeorm';
 
 describe('AuthModule (e2e)', () => {
   let client: TestClient;
@@ -485,6 +487,17 @@ describe('AuthModule (e2e)', () => {
   });
 
   describe('WeChat Authentication', () => {
+    describe('GET /api/v1/wechat/available', () => {
+      it('should return availability status', async () => {
+        const response = await client
+          .request()
+          .get('/api/v1/wechat/available')
+          .expect(HttpStatus.OK);
+
+        expect(typeof response.body.available).toBe('boolean');
+      });
+    });
+
     describe('GET /api/v1/wechat/qrcode', () => {
       it('should return QR code parameters', async () => {
         const response = await client
@@ -528,6 +541,99 @@ describe('AuthModule (e2e)', () => {
             state: 'test-state',
           })
           .expect(HttpStatus.UNAUTHORIZED); // WeChat callback requires authentication in this implementation
+      });
+    });
+
+    describe('Removed migration endpoints', () => {
+      it('should return 404 for removed migration routes and leave user_bindings unchanged', async () => {
+        const bindingRepo = client.app
+          .get(DataSource)
+          .getRepository(UserBinding);
+        const seededLoginId = `wechat-unionid-${Date.now()}`;
+        const replacementLoginId = `wechat-other-${Date.now()}`;
+
+        const seededBinding = await bindingRepo.save(
+          bindingRepo.create({
+            userId: client.user.id,
+            loginType: 'wechat',
+            loginId: seededLoginId,
+            metadata: { openid: 'test-openid' },
+          }),
+        );
+
+        try {
+          await client
+            .request()
+            .post('/api/v1/wechat/migration')
+            .send({})
+            .expect(HttpStatus.NOT_FOUND);
+
+          await client
+            .post('/api/v1/wechat/migration')
+            .send({})
+            .expect(HttpStatus.NOT_FOUND);
+
+          await client
+            .request()
+            .post('/api/v1/wechat/migration')
+            .send({
+              oldUnionid: seededLoginId,
+              newUnionid: replacementLoginId,
+            })
+            .expect(HttpStatus.NOT_FOUND);
+
+          await client
+            .post('/api/v1/wechat/migration')
+            .send({
+              oldUnionid: seededLoginId,
+              newUnionid: replacementLoginId,
+            })
+            .expect(HttpStatus.NOT_FOUND);
+
+          await client
+            .request()
+            .get('/api/v1/wechat/migration/auth-url')
+            .expect(HttpStatus.NOT_FOUND);
+
+          await client
+            .get('/api/v1/wechat/migration/auth-url')
+            .expect(HttpStatus.NOT_FOUND);
+
+          await client
+            .request()
+            .get('/api/v1/wechat/migration/qrcode')
+            .expect(HttpStatus.NOT_FOUND);
+
+          await client
+            .get('/api/v1/wechat/migration/qrcode')
+            .expect(HttpStatus.NOT_FOUND);
+
+          await client
+            .request()
+            .get('/api/v1/wechat/migration/callback')
+            .query({ code: 'test-code', state: 'test-state' })
+            .expect(HttpStatus.NOT_FOUND);
+
+          await client
+            .get('/api/v1/wechat/migration/callback')
+            .query({ code: 'test-code', state: 'test-state' })
+            .expect(HttpStatus.NOT_FOUND);
+
+          const persisted = await bindingRepo.findOne({
+            where: { id: seededBinding.id },
+          });
+          expect(persisted).not.toBeNull();
+          expect(persisted?.userId).toBe(client.user.id);
+          expect(persisted?.loginType).toBe('wechat');
+          expect(persisted?.loginId).toBe(seededLoginId);
+
+          const replacement = await bindingRepo.findOne({
+            where: { loginId: replacementLoginId },
+          });
+          expect(replacement).toBeNull();
+        } finally {
+          await bindingRepo.delete({ id: seededBinding.id });
+        }
       });
     });
   });

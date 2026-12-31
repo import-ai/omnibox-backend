@@ -41,12 +41,7 @@ export class WechatService {
   private readonly nativeAppSecret: string;
   private readonly openAppId: string;
   private readonly openAppSecret: string;
-  private readonly oldAppId: string;
-  private readonly oldAppSecret: string;
-  private readonly oldOpenAppId: string;
-  private readonly oldOpenAppSecret: string;
   private readonly redirectUri: string;
-  private readonly migrationRedirectUri: string;
   private readonly miniProgramAppId: string;
   private readonly miniProgramAppSecret: string;
 
@@ -80,25 +75,8 @@ export class WechatService {
       'OBB_OPEN_WECHAT_APP_SECRET',
       '',
     );
-    this.oldAppId = this.configService.get<string>('OBB_WECHAT_OLD_APP_ID', '');
-    this.oldAppSecret = this.configService.get<string>(
-      'OBB_WECHAT_OLD_APP_SECRET',
-      '',
-    );
-    this.oldOpenAppId = this.configService.get<string>(
-      'OBB_OPEN_WECHAT_OLD_APP_ID',
-      '',
-    );
-    this.oldOpenAppSecret = this.configService.get<string>(
-      'OBB_OPEN_WECHAT_OLD_APP_SECRET',
-      '',
-    );
     this.redirectUri = this.configService.get<string>(
       'OBB_WECHAT_REDIRECT_URI',
-      '',
-    );
-    this.migrationRedirectUri = this.configService.get<string>(
-      'OBB_WECHAT_MIGRATION_REDIRECT_URI',
       '',
     );
 
@@ -647,103 +625,6 @@ export class WechatService {
       id: existingUser.id,
       source: source || 'native_ios',
     };
-  }
-
-  async migrationQrCode(type: 'new' | 'old' = 'new') {
-    const isOld = type === 'old';
-    const state = await this.socialService.generateState('open_weixin', type);
-    return {
-      state,
-      appId: isOld ? this.oldOpenAppId : this.openAppId,
-      scope: 'snsapi_login',
-      redirectUri: encodeURIComponent(this.migrationRedirectUri),
-    };
-  }
-
-  async migrationAuthUrl(type: 'new' | 'old' = 'new'): Promise<string> {
-    const isOld = type === 'old';
-    const state = await this.socialService.generateState('weixin', type);
-    return `https://open.weixin.qq.com/connect/oauth2/authorize?appid=${isOld ? this.oldAppId : this.appId}&redirect_uri=${encodeURIComponent(this.migrationRedirectUri)}&response_type=code&scope=snsapi_userinfo&state=${state}#wechat_redirect`;
-  }
-
-  async migrationCallback(
-    code: string,
-    state: string,
-  ): Promise<WechatUserInfo> {
-    const stateInfo = await this.socialService.getState(state);
-    if (!stateInfo) {
-      const message = this.i18n.t('auth.errors.invalidStateIdentifier');
-      throw new AppException(
-        message,
-        'INVALID_STATE_IDENTIFIER',
-        HttpStatus.UNAUTHORIZED,
-      );
-    }
-    const isOld = state.startsWith('old_');
-    const isWeixin = stateInfo.type === 'weixin';
-    const rawAppid = isOld ? this.oldAppId : this.appId;
-    const rawAppsecret = isOld ? this.oldAppSecret : this.appSecret;
-    const rawOpenAppid = isOld ? this.oldOpenAppId : this.openAppId;
-    const rawOpenAppsecret = isOld ? this.oldOpenAppSecret : this.openAppSecret;
-    const appId = isWeixin ? rawAppid : rawOpenAppid;
-    const appSecret = isWeixin ? rawAppsecret : rawOpenAppsecret;
-    const accessTokenResponse = await fetch(
-      `https://api.weixin.qq.com/sns/oauth2/access_token?appid=${appId}&secret=${appSecret}&code=${code}&grant_type=authorization_code`,
-    );
-    if (!accessTokenResponse.ok) {
-      const providerName = this.i18n.t('auth.providers.wechat');
-      const message = this.i18n.t('auth.errors.oauthFailed', {
-        args: { provider: providerName },
-      });
-      throw new AppException(message, 'OAUTH_FAILED', HttpStatus.UNAUTHORIZED);
-    }
-    const accessTokenData = await accessTokenResponse.json();
-
-    if (accessTokenData.errmsg) {
-      const providerName = this.i18n.t('auth.providers.wechat');
-      const message = this.i18n.t('auth.errors.invalidProviderData', {
-        args: { provider: providerName },
-      });
-      throw new AppException(
-        `${message}: ${accessTokenData.errmsg}`,
-        'INVALID_WECHAT_DATA',
-        HttpStatus.BAD_REQUEST,
-      );
-    }
-
-    const userDataResponse = await fetch(
-      `https://api.weixin.qq.com/sns/userinfo?access_token=${accessTokenData.access_token}&openid=${accessTokenData.openid}&lang=zh_CN`,
-    );
-    if (!userDataResponse.ok) {
-      const providerName = this.i18n.t('auth.providers.wechat');
-      const message = this.i18n.t('auth.errors.failedToGetUserInfo', {
-        args: { provider: providerName },
-      });
-      throw new AppException(
-        message,
-        'FAILED_TO_GET_USER_INFO',
-        HttpStatus.UNAUTHORIZED,
-      );
-    }
-    const userData = await userDataResponse.json();
-
-    if (userData.errmsg) {
-      const providerName = this.i18n.t('auth.providers.wechat');
-      const message = this.i18n.t('auth.errors.invalidProviderData', {
-        args: { provider: providerName },
-      });
-      throw new AppException(
-        `${message}: ${userData.errmsg}`,
-        'INVALID_WECHAT_DATA',
-        HttpStatus.BAD_REQUEST,
-      );
-    }
-
-    return userData;
-  }
-
-  async migration(oldUnionid: string, newUnionid: string) {
-    await this.userService.updateBinding(oldUnionid, newUnionid);
   }
 
   async unbind(userId: string) {

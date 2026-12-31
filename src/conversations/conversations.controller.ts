@@ -1,19 +1,28 @@
+import type { IncomingHttpHeaders } from 'node:http';
+
 import {
   Body,
   Controller,
   Delete,
   Get,
+  Headers,
   Param,
+  ParseIntPipe,
+  ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
   UseInterceptors,
 } from '@nestjs/common';
 import { UserId } from 'omniboxd/decorators/user-id.decorator';
 import { ChatClientCompatibilityInterceptor } from 'omniboxd/interceptor/chat-client-compatibility.interceptor';
 
+import { AnswerFeedbackService } from './answer-feedback.service';
+import { answerFeedbackContext } from './answer-feedback-context';
 import { ConversationHistoryService } from './conversation-history.service';
 import { ConversationsService } from './conversations.service';
+import { AnswerFeedbackRequestDto } from './dto/answer-feedback.dto';
 import { ConversationDetailDto } from './dto/conversation-detail.dto';
 import {
   ConversationPageQueryDto,
@@ -28,6 +37,7 @@ export class ConversationsController {
   constructor(
     private readonly conversationsService: ConversationsService,
     private readonly history: ConversationHistoryService,
+    private readonly feedback: AnswerFeedbackService,
   ) {}
 
   @Get()
@@ -71,24 +81,53 @@ export class ConversationsController {
     );
   }
 
+  @Put(':id/messages/:messageId/feedback')
+  saveFeedback(
+    @Param('namespaceId') namespaceId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('messageId', ParseUUIDPipe) messageId: string,
+    @UserId() userId: string,
+    @Body() input: AnswerFeedbackRequestDto,
+    @Headers() headers?: IncomingHttpHeaders,
+    @Query('expected_revision', new ParseIntPipe({ optional: true }))
+    expectedRevision?: number,
+  ) {
+    return this.feedback.save(
+      namespaceId,
+      id,
+      userId,
+      messageId,
+      input,
+      answerFeedbackContext(headers),
+      expectedRevision,
+    );
+  }
+
   @Get(':id/messages')
-  page(
+  async page(
     @Param('namespaceId') namespaceId: string,
     @Param('id') id: string,
     @UserId() userId: string,
     @Query() query: ConversationPageQueryDto,
   ) {
-    return this.history.page(namespaceId, id, userId, query);
+    const page = await this.history.page(namespaceId, id, userId, query);
+    return this.feedback.attach(userId, id, page);
   }
 
   @Get(':id/messages/details')
-  details(
+  async details(
     @Param('namespaceId') namespaceId: string,
     @Param('id') id: string,
     @UserId() userId: string,
     @Query() query: MessageDetailsQueryDto,
   ) {
-    return this.history.details(namespaceId, id, userId, query.ids);
+    const details = await this.history.details(
+      namespaceId,
+      id,
+      userId,
+      query.ids,
+    );
+    return this.feedback.attach(userId, id, details);
   }
 
   @Get(':id')
@@ -97,11 +136,12 @@ export class ConversationsController {
     @Param('id') id: string,
     @UserId() userId: string,
   ): Promise<ConversationDetailDto> {
-    return await this.conversationsService.getConversationForUser(
+    const conversation = await this.conversationsService.getConversationForUser(
       namespaceId,
       id,
       userId,
     );
+    return this.feedback.attach(userId, id, conversation);
   }
 
   @Post(':id/title')

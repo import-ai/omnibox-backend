@@ -1,6 +1,9 @@
 {
   "imageUpgradeRequired": "[此消息包含图片，请升级 App 查看]",
   "errors": {
+    "feedbackUnavailable": "此回答暂时无法反馈",
+    "feedbackStale": "反馈已更新，请重试",
+    "feedbackConflict": "此次反馈操作已使用",
     "accessDenied": "您没有权限访问此对话",
     "invalidHistory": "会话历史请求无效，请刷新后重试",
     "notFound": "对话不存在"

@@ -74,4 +74,16 @@ describe('WechatController', () => {
 
     expect(cookie).not.toHaveBeenCalled();
   });
+
+  it('does not expose removed migration handlers', () => {
+    const prototype = WechatController.prototype as unknown as Record<
+      string,
+      unknown
+    >;
+
+    expect(prototype.migration).toBeUndefined();
+    expect(prototype.migrationAuthUrl).toBeUndefined();
+    expect(prototype.migrationQrCode).toBeUndefined();
+    expect(prototype.migrationCallback).toBeUndefined();
+  });
 });

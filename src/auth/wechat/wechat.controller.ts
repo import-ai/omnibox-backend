@@ -4,10 +4,7 @@ import { Request, Response } from 'express';
 import { AuthService } from 'omniboxd/auth/auth.service';
 import { Public } from 'omniboxd/auth/decorators/public.auth.decorator';
 import { SocialController } from 'omniboxd/auth/social.controller';
-import {
-  WechatService,
-  WechatUserInfo,
-} from 'omniboxd/auth/wechat/wechat.service';
+import { WechatService } from 'omniboxd/auth/wechat/wechat.service';
 import { UserId } from 'omniboxd/decorators/user-id.decorator';
 
 import { getSessionCookieMaxAge, setSessionCookie } from '../session-cookie';
@@ -182,36 +179,6 @@ export class WechatController extends SocialController {
     }
 
     return res.json(loginData);
-  }
-
-  @Public()
-  @Get('migration/auth-url')
-  migrationAuthUrl(@Query('type') type: 'new' | 'old' = 'new') {
-    return this.wechatService.migrationAuthUrl(type);
-  }
-
-  @Public()
-  @Get('migration/qrcode')
-  migrationQrCode(@Query('type') type: 'new' | 'old' = 'new') {
-    return this.wechatService.migrationQrCode(type);
-  }
-
-  @Public()
-  @Get('migration/callback')
-  async migrationCallback(
-    @Query('code') code: string,
-    @Query('state') state: string,
-  ): Promise<WechatUserInfo> {
-    return await this.wechatService.migrationCallback(code, state);
-  }
-
-  @Public()
-  @Post('migration')
-  async migration(
-    @Body('oldUnionid') oldUnionid: string,
-    @Body('newUnionid') newUnionid: string,
-  ) {
-    await this.wechatService.migration(oldUnionid, newUnionid);
   }
 
   @Post('unbind')

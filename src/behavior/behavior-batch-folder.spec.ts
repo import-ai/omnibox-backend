@@ -43,6 +43,7 @@ function fixture(editableIds: string[], movedIds = editableIds) {
     undefined!,
     undefined!,
     undefined!,
+    undefined!,
   );
   const behavior = {
     enabled: () => true,

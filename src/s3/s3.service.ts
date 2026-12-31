@@ -1,4 +1,5 @@
 import {
+  CopyObjectCommand,
   CreateBucketCommand,
   DeleteObjectCommand,
   GetObjectCommand,
@@ -152,6 +153,19 @@ export class S3Service implements OnModuleInit {
       }
     }
     throw new Error('Unable to generate unique S3 key');
+  }
+
+  async copyObject(source: string, target: string): Promise<void> {
+    await this.s3Client.send(
+      new CopyObjectCommand({
+        Bucket: this.bucket,
+        CopySource: [this.bucket, ...source.split('/')]
+          .map(encodeURIComponent)
+          .join('/'),
+        Key: target,
+      }),
+      { abortSignal: AbortSignal.timeout(30000) },
+    );
   }
 
   async putObject(

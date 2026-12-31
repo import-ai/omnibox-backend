@@ -58,7 +58,11 @@ export class NamespacesQuotaService {
       return fallback;
     }
   }
-  async getNamespaceUsage(namespaceId: string): Promise<NamespaceUsageDto> {
+
+  async getNamespaceUsage(
+    namespaceId: string,
+    requireFresh = false,
+  ): Promise<NamespaceUsageDto> {
     if (!this.proUrl) {
       return new NamespaceUsageDto();
     }
@@ -66,9 +70,19 @@ export class NamespacesQuotaService {
     try {
       response = await fetch(
         `${this.proUrl}/internal/api/v1/namespaces/${namespaceId}/usages`,
-        { headers: getActiveTraceHeaders() },
+        {
+          headers: getActiveTraceHeaders(),
+          ...(requireFresh ? { signal: AbortSignal.timeout(5000) } : {}),
+        },
       );
     } catch {
+      if (requireFresh) {
+        throw new AppException(
+          'Could not check storage usage',
+          'STORAGE_USAGE_UNAVAILABLE',
+          HttpStatus.SERVICE_UNAVAILABLE,
+        );
+      }
       return new NamespaceUsageDto();
     }
     if (!response.ok) {
@@ -79,6 +93,17 @@ export class NamespacesQuotaService {
       );
     }
     const data = await response.json();
+    if (
+      requireFresh &&
+      (!Number.isFinite(data?.storage_quota) ||
+        !Number.isFinite(data?.storage_usage))
+    ) {
+      throw new AppException(
+        'Could not check storage usage',
+        'STORAGE_USAGE_UNAVAILABLE',
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    }
     // Fields absent from an older backend-pro's response fall back to the
     // NamespaceUsageDto property defaults.
     return plainToInstance(NamespaceUsageDto, data, {

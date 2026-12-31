@@ -13,7 +13,15 @@ import {
   numberToBigintString,
 } from 'omniboxd/utils/bigint-utils';
 import { Transaction, transaction } from 'omniboxd/utils/transaction-utils';
-import { DataSource, In, IsNull, Not, Raw, Repository } from 'typeorm';
+import {
+  DataSource,
+  EntityManager,
+  In,
+  IsNull,
+  Not,
+  Raw,
+  Repository,
+} from 'typeorm';
 
 @Injectable()
 export class ResourceAttachmentsService {
@@ -34,8 +42,12 @@ export class ResourceAttachmentsService {
     namespaceId: string,
     resourceId: string,
     attachmentId: string,
+    manager?: EntityManager,
   ) {
-    return await this.resourceAttachmentRepository.findOne({
+    const repository =
+      manager?.getRepository(ResourceAttachment) ??
+      this.resourceAttachmentRepository;
+    return await repository.findOne({
       where: {
         namespaceId,
         resourceId,
@@ -48,14 +60,19 @@ export class ResourceAttachmentsService {
     namespaceId: string,
     resourceId: string,
     attachmentId: string,
+    manager?: EntityManager,
   ) {
     let relation = await this.getResourceAttachment(
       namespaceId,
       resourceId,
       attachmentId,
+      manager,
     );
     if (!relation && attachmentId && !attachmentId.includes('.')) {
-      const matches = await this.resourceAttachmentRepository.find({
+      const repository =
+        manager?.getRepository(ResourceAttachment) ??
+        this.resourceAttachmentRepository;
+      const matches = await repository.find({
         where: {
           namespaceId,
           resourceId,

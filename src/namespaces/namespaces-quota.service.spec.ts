@@ -16,6 +16,17 @@ describe('NamespacesQuotaService', () => {
     jest.restoreAllMocks();
   });
 
+  it('requires a fresh quota for imports without changing the default offline fallback', async () => {
+    const service = createService();
+    jest.spyOn(global, 'fetch').mockRejectedValue(new Error('unavailable'));
+    await expect(
+      service.getNamespaceUsage('namespace-id', true),
+    ).rejects.toMatchObject({ code: 'STORAGE_USAGE_UNAVAILABLE' });
+    await expect(
+      service.getNamespaceUsage('namespace-id'),
+    ).resolves.toMatchObject({ storageQuota: 0 });
+  });
+
   it('uses the current 10 MB Basic upload limit without a Pro backend', async () => {
     const service = new NamespacesQuotaService({
       get: jest.fn().mockReturnValue(undefined),

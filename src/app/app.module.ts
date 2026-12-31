@@ -132,6 +132,7 @@ import { AddUserLookupIndexes1793844103185 } from 'omniboxd/migrations/179384410
 import { AddBehaviorActions1794377884056 } from 'omniboxd/migrations/1794377884056-add-behavior-actions';
 import { AddRegistrationNamespaceIdToUsers1796203636634 } from 'omniboxd/migrations/1796203636634-add-registration-namespace-id-to-users';
 import { ResourceParseIndex1798100000000 } from 'omniboxd/migrations/1798100000000-resource-parse-index';
+import { AddAttachmentImports1798515774000 } from 'omniboxd/migrations/1798515774000-add-attachment-imports';
 import { NamespaceResourcesModule } from 'omniboxd/namespace-resources/namespace-resources.module';
 import { NamespaceTasksModule } from 'omniboxd/namespace-tasks/namespace-tasks.module';
 import { NamespacesModule } from 'omniboxd/namespaces/namespaces.module';
@@ -404,6 +405,7 @@ export class AppModule implements NestModule {
               AddApplicationBoundAt1793186335736,
               AddUserLookupIndexes1793844103185,
               AddRegistrationNamespaceIdToUsers1796203636634,
+              AddAttachmentImports1798515774000,
               ...extraMigrations,
             ],
             migrationsRun: true,

@@ -668,12 +668,15 @@ export class PermissionsService {
     resourceId: string,
     userId: string,
     permission: ResourcePermission = ResourcePermission.CAN_VIEW,
+    entityManager?: EntityManager,
   ) {
     const hasPermission = await this.userHasPermission(
       namespaceId,
       resourceId,
       userId,
       permission,
+      undefined,
+      entityManager,
     );
     if (!hasPermission) {
       const message = this.i18n.t('auth.errors.notAuthorized');

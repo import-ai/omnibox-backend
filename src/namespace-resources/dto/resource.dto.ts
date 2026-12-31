@@ -1,4 +1,5 @@
 import { Expose } from 'class-transformer';
+import { attachmentImportsEnabled } from 'omniboxd/namespace-resources/attachment-imports.config';
 import { ResourcePermission } from 'omniboxd/permissions/resource-permission.enum';
 import { ResourceCommentThreadResponseDto } from 'omniboxd/resource-comments/dto/resource-comment-response.dto';
 import { ResourceContributorDto } from 'omniboxd/resources/dto/resource-contributor.dto';
@@ -30,6 +31,8 @@ export class ResourceDto {
   content: string;
   version: number;
   content_hash: string;
+  @Expose({ name: 'attachment_imports_enabled' })
+  attachmentImportsEnabled: boolean;
   mention_display_names?: Record<string, string>;
   comment_threads: ResourceCommentThreadResponseDto[];
   tags: TagDto[];
@@ -57,6 +60,7 @@ export class ResourceDto {
   ) {
     const dto = new ResourceDto();
     dto.id = resource.id;
+    dto.attachmentImportsEnabled = attachmentImportsEnabled();
     dto.namespace_id = resource.namespaceId;
     dto.parent_id = resource.parentId;
     dto.name = resource.name;
